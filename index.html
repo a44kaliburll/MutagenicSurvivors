@@ -617,12 +617,12 @@
       </section>
       <figure class="specimen-plate">
         <div class="plate-top"><span>SPECIMEN / P. CAUDATUM</span><span class="live-marker">● LIVE</span></div>
-        <canvas id="specimen-preview" width="720" height="720" role="img" aria-label="Microscope illustration of a translucent cell with a nucleus, mitochondria and cilia"></canvas>
+        <canvas id="specimen-preview" width="720" height="720" role="img" aria-label="Microscope illustration of a Paramecium: cilia, macronucleus, oral groove and contractile vacuoles"></canvas>
         <div class="plate-bottom"><span>PHASE CONTRAST<br><b>OBSERVATION CHAMBER 01</b></span><span>━━━<br>ILLUSTRATIVE SCALE</span></div>
         <figcaption>One cell. Countless possible futures.</figcaption>
       </figure>
     </div>
-    <footer class="lab-footer"><span>MUTAGENIC SURVIVORS <span id="version-tag">v1.4.0</span></span><span>WASD / ARROWS · AUTO-FIRE · ESC TO PAUSE</span><span>LOCAL RESEARCH / AUTO-SAVED</span></footer>
+    <footer class="lab-footer"><span>MUTAGENIC SURVIVORS <span id="version-tag">v1.5.0</span></span><span>WASD / ARROWS · AUTO-FIRE · ESC TO PAUSE</span><span>LOCAL RESEARCH / AUTO-SAVED</span></footer>
   </div>
 
   <!-- ===== Mode select ===== -->
@@ -2167,58 +2167,34 @@ function makeSprite(size, draw) {
   draw(g, size / 2);
   return c;
 }
-/* radial body with rim membrane + inner glow */
-function blob(g, r, body, rim, coreAlpha = 0.9) {
-  const grad = g.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
-  grad.addColorStop(0, body);
-  grad.addColorStop(0.55, body);
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
-  g.globalAlpha = coreAlpha; g.strokeStyle = rim; g.lineWidth = Math.max(1.5, r * 0.12);
-  g.beginPath(); g.arc(0, 0, r * 0.78, 0, TAU); g.stroke(); g.globalAlpha = 1;
+/* Older engines (pre-2023 WebViews) lack roundRect; the item art uses it. */
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2); this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+  };
 }
 
-const SPR = {}; // sprite atlas, populated in buildSprites()
+const SPR = {}; // static sprite atlas (pickups, projectiles), filled by buildItemArt()
 
 /* ======================================================================== *
- *  ART — hand-drawn artwork from assets/, layered over the procedural set. *
- *                                                                          *
- *  buildSprites() still generates every sprite procedurally at boot, so the *
- *  game is playable from the first frame and degrades gracefully if a file  *
- *  is missing. Each PNG that loads then takes over its slot. drawEnemies /  *
- *  drawProjectiles scale from `sprite.width`, so artwork of any dimension   *
- *  drops straight in without touching their maths.                         *
+ *  ART — supporting PNG artwork from assets/ (weapon effects, UI icons).    *
+ *  Organisms, pickups and projectiles are painted in code by SPECIMEN ART   *
+ *  (section 9b), so the game never depends on these files to be playable:  *
+ *  each PNG that loads simply enables its effect.                          *
  * ======================================================================== */
 /* Keep in step with the "version" field in package.json — it is what the title
  * screen reports, so a stale install is identifiable at a glance. */
-const GAME_VERSION = '1.4.0';
+const GAME_VERSION = '1.5.0';
 const ART = {};
 const ART_BASE = 'assets/';
-/* Keys that collide with an SPR slot replace that procedural sprite;       *
- * the remainder are art-only and drawn explicitly by the render code.      */
+/* v1.5: every organism, pickup, power-up and projectile is now painted by the
+ * SPECIMEN ART section (one consistent style, real morphology, animated), so
+ * the old pixel-art PNGs for those slots are no longer loaded. What remains
+ * here is weapon-effect and UI art. */
 const ART_MANIFEST = {
-  // --- enemies (drop-in SPR replacements) ---
-  virus:      'enemies/enemy_bacteriophage.png',
-  subvirus:   'enemies/enemy_bacteriophage.png',
-  bacterium:  'enemies/enemy_flagellate_runner.png',
-  spore:      'enemies/enemy_spore_shooter.png',
-  amoeboid:   'enemies/enemy_ciliate_tank.png',
-  macrophage: 'enemies/enemy_apex_mutant_boss.png',
-  // --- projectiles & pickups (drop-in) ---
-  acid:       'weapons_and_fx/fx_acid_sac_projectile.png',
-  needle:     'weapons_and_fx/fx_bio_spike.png',
-  biomassBig: 'pickups/pickup_lipid_health.png',
-  // --- art-only: drawn explicitly ---
-  playerCell:  'player/player_spritesheet_128x128_4f.png',
-  playerEvo:   'player/player_microbe_evolved.png',
-  cloneCell:   'player/player_mitosis_clone.png',
-  bgTile:      'environment_ui/bg_petri_dish_tile.png',
   vignette:    'environment_ui/ui_microscope_lens_vignette.png',
   whipArc:     'weapons_and_fx/fx_cilia_whip_arc.png',
-  hazardPool:  'weapons_and_fx/fx_acid_hazard_pool.png',
-  rupture:     'weapons_and_fx/fx_cell_rupture_particles.png',
-  evoPoint:    'pickups/pickup_mutagen_evo_point.png',
-  bioNuke:     'pickups/pickup_bio_nuke.png',
   chemMagnet:  'pickups/pickup_chem_magnet.png',
   iconMitosis: 'environment_ui/icon_mitosis.png',
   iconMutagen: 'environment_ui/icon_mutagen.png',
@@ -2226,29 +2202,8 @@ const ART_MANIFEST = {
   iconOffense: 'environment_ui/icon_offense.png',
   iconArmor:   'environment_ui/icon_armor.png',
   iconWings:   'environment_ui/icon_wings.png',
-  // --- Phase 2: pickups & projectiles (drop-in SPR replacements) ---
-  dart:    'highest_impact/dart_projectile.png',
-  dartSheet: 'highest_impact/dart_projectile_variants_sheet.png',
-  toxglob: 'weapon_effects/toxglob_projectile.png',
-  coin:    'pickups/genetic_coin.png',
-  chest:   'pickups/loot_chest.png',
-  nutrient:'pickups/nutrient_spore.png',
-  gluc0: 'pickups/glucose_tier1.png', gluc1: 'pickups/glucose_tier2.png',
-  gluc2: 'pickups/glucose_tier3.png', gluc3: 'pickups/glucose_tier4.png',
-  // NB: the XP biomatter tier art is deliberately NOT loaded. Enemy drops
-  // blanket the screen in their hundreds and the bright tiered sprites read as
-  // clutter at that density, so the quieter procedural orbs from buildSprites()
-  // stay. Glucose is a sparser, deliberate pickup, so it keeps its artwork.
-  // --- Phase 2: art-only, drawn explicitly ---
-  grazer:      'highest_impact/chlorella_grazer.png',
-  tailSweep:   'highest_impact/flagellar_tail_sweep_4f.png',
-  fieldAura:   'weapon_effects/aura_cytoplasmic_field.png',
-  mucusAura:   'weapon_effects/aura_mucilage.png',
-  causticRing: 'weapon_effects/caustic_flood_ring.png',
-  sporeMine:   'weapon_effects/spore_burst_mine.png',
-  sporeBoom:   'weapon_effects/spore_burst_detonation.png',
+  tailSweep:   'highest_impact/flagellar_tail_sweep_4f.png',
   boostPad:    'small_and_powerups/boost_pad.png',
-  cryoGlyph:   'small_and_powerups/powerup_cryo_shock_glyph.png',
 };
 /* flagellar_tail_sweep_4f.png — 4 frames of 128px. The tail is NOT drawn
  * centred: measured across all four frames its root sits at (19, 65) and the
@@ -2260,37 +2215,6 @@ const ART_MANIFEST = {
  * strike's actual damage range. */
 const TAIL_SWEEP_FRAMES = 4;
 const TAIL_ROOT_X = 19 / 128, TAIL_ROOT_Y = 65 / 128, TAIL_REACH = 0.71;
-/* dart_projectile_variants_sheet.png — five darts painted in the game palette,
- * measured from the file itself. Rather than hard-coding which weapon gets
- * which frame, every dart picks the variant nearest the colour the firing code
- * already assigned it, so new weapons are matched automatically and a dart can
- * never disagree with its own light trail. */
-const DART_VARIANTS = ['#2ff6ff', '#6dff8a', '#ff5fa2', '#ffd166', '#b07bff'];
-const _dartVarCache = new Map();
-function dartVariant(color) {
-  if (!color) return 0;
-  const hit = _dartVarCache.get(color); if (hit !== undefined) return hit;
-  const hex = c => { const m = /^#?([0-9a-f]{6})$/i.exec(c.trim());
-    if (!m) return null; const v = parseInt(m[1], 16);
-    return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
-  // Match on hue, not raw RGB distance: straight Euclidean RGB over-weights the
-  // green channel and files a mint tracer (#9fffe0) under "green" when it reads
-  // cyan. Desaturated colours have no meaningful hue, so those fall back to RGB.
-  const hue = ([r, g, b]) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-    if (d < 26) return -1;                                  // effectively grey
-    let h; if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
-    h *= 60; return h < 0 ? h + 360 : h; };
-  const c = hex(color); let best = 0;
-  if (c) {
-    const ch = hue(c); let bd = Infinity;
-    DART_VARIANTS.forEach((vc, i) => { const v = hex(vc), vh = hue(v);
-      let d;
-      if (ch < 0 || vh < 0) d = 1e6 + (v[0] - c[0]) ** 2 + (v[1] - c[1]) ** 2 + (v[2] - c[2]) ** 2;
-      else { const raw = Math.abs(vh - ch); d = Math.min(raw, 360 - raw); }
-      if (d < bd) { bd = d; best = i; } });
-  }
-  _dartVarCache.set(color, best); return best;
-}
 /* Upgrade art for the level-up cards, keyed by weapon/passive/adaptation id.
  * Anything unmapped keeps its emoji glyph.                                  */
 const CARD_ART = {
@@ -2303,23 +2227,16 @@ const CARD_ART = {
  * These factors (measured from each file's solid-alpha bounding box) make the
  * drawn body fill its hitbox. Only applied when the artwork actually loaded. */
 const ART_SCALE = {
-  virus: 1.33, subvirus: 1.33, bacterium: 1.33, spore: 1.75,
-  amoeboid: 1.17, macrophage: 1.00, acid: 1.94, needle: 1.21,
-  biomassBig: 1.66, cloneCell: 1.49, playerCell: 1.36, playerEvo: 1.20,
-  // Phase 2 — measured from each file's solid-alpha bounding box
-  dart: 1.25, toxglob: 1.35, coin: 1.23, chest: 1.42, nutrient: 1.17,
-  gluc0: 1.52, gluc1: 1.23, gluc2: 1.26, gluc3: 1.41,
-  grazer: 1.27, sporeMine: 1.22, sporeBoom: 1.13,
-  fieldAura: 1.20, mucusAura: 1.00, causticRing: 1.09, boostPad: 1.22,
+  sporeMine: 1.22, sporeBoom: 1.13,          // effect sprites baked by buildFxArt()
+  fieldAura: 1.12, mucusAura: 1.08, causticRing: 1.09, boostPad: 1.22,
 };
-const PLAYER_ART_FRAMES = 4;        // player_spritesheet_128x128_4f.png
 /* Art whose glow runs all the way to the frame border, which would otherwise
  * show as a hard-edged square once scaled up. Feathered on load.           */
 /* Measured: these files carry glow all the way to the frame border (edge alpha
  * up to 118), which would read as a hard-edged square once scaled onto the dark
  * dish. Feathering the outer few percent removes the box; their solid content
  * only reaches 71–91% of frame, so nothing meaningful is clipped. */
-const ART_FEATHER = { macrophage: 1, coin: 1, gluc3: 1, boostPad: 1, cryoGlyph: 1 };
+const ART_FEATHER = { boostPad: 1 };
 function feather(img, inner) {
   const c = document.createElement('canvas');
   c.width = img.width; c.height = img.height;
@@ -2337,7 +2254,7 @@ function feather(img, inner) {
 let _artFailed = 0;
 function updateVersionTag() {
   const el = document.getElementById('version-tag'); if (!el) return;
-  const got = Object.keys(ART).length, want = Object.keys(ART_MANIFEST).length;
+  const want = Object.keys(ART_MANIFEST).length, got = Object.keys(ART_MANIFEST).filter(k => ART[k]).length;
   if (got === want) { el.textContent = 'v' + GAME_VERSION; el.classList.remove('art-missing'); }
   else if (got + _artFailed >= want) { el.textContent = `v${GAME_VERSION} · artwork ${got}/${want}`; el.classList.add('art-missing'); }
   else { el.textContent = 'v' + GAME_VERSION; }
@@ -2347,7 +2264,7 @@ function loadArt() {
     const img = new Image();
     img.onload = () => {
       const use = ART_FEATHER[key] ? feather(img, 0.97) : img;
-      ART[key] = use; if (SPR[key] && !LAB_SPRITE_KEYS.includes(key)) SPR[key] = use;
+      ART[key] = use;
       updateVersionTag();
     };
     img.onerror = () => { _artFailed++; updateVersionTag(); };   // keep the procedural sprite
@@ -2373,174 +2290,6 @@ function tintedArt(img, color, strength) {
   _tintCache.set(k, c); return c;
 }
 
-function buildSprites() {
-  // --- Lysogenic Virus: spiky green capsid -------------------------------
-  // --- Lysogenic Virus: faceted icosahedral capsid with receptor spikes ---
-  SPR.virus = makeSprite(64, (g, r) => {
-    g.shadowColor = '#3dff6a'; g.shadowBlur = 22;
-    // receptor-protein spikes
-    g.strokeStyle = '#69ef88'; g.lineWidth = r * 0.05; g.fillStyle = '#8bf7a4';
-    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; const sx = Math.cos(a) * r * 0.42, sy = Math.sin(a) * r * 0.42, x = Math.cos(a) * r * 0.62, y = Math.sin(a) * r * 0.62;
-      g.beginPath(); g.moveTo(sx, sy); g.lineTo(x, y); g.stroke(); g.beginPath(); g.arc(x, y, r * 0.07, 0, TAU); g.fill(); }
-    g.shadowBlur = 0;
-    // faceted capsid body
-    const grad = g.createRadialGradient(-r * 0.16, -r * 0.16, r * 0.04, 0, 0, r * 0.5);
-    grad.addColorStop(0, '#e2ffe9'); grad.addColorStop(0.45, '#7dff9a'); grad.addColorStop(1, '#1f7a3e');
-    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, r * 0.45, 0, TAU); g.fill();
-    g.strokeStyle = 'rgba(18,84,40,0.5)'; g.lineWidth = r * 0.022;
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.3; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * r * 0.45, Math.sin(a) * r * 0.45); g.stroke(); }
-    g.fillStyle = 'rgba(8,40,20,0.85)'; g.beginPath(); g.arc(0, 0, r * 0.18, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.ellipse(-r * 0.16, -r * 0.18, r * 0.1, r * 0.06, -0.6, 0, TAU); g.fill();
-  });
-  SPR.subvirus = makeSprite(24, (g, r) => {
-    g.shadowColor = '#9dffb6'; g.shadowBlur = 9; blob(g, r * 0.7, 'rgba(160,255,180,0.9)', '#eaffe0', 0.8);
-  });
-  // --- Flagellated Bacterium: glossy rod with a corkscrew flagellum -------
-  SPR.bacterium = makeSprite(88, (g, r) => {
-    g.rotate(-0.25);
-    // flagellum (baked behind, trails the rear)
-    g.shadowColor = '#2f9fff'; g.shadowBlur = 6; g.strokeStyle = 'rgba(170,224,255,0.85)'; g.lineWidth = r * 0.045; g.lineCap = 'round';
-    g.beginPath(); for (let i = 0; i <= 22; i++) { const tt = i / 22, x = -r * 0.55 - tt * r * 0.5, y = Math.sin(tt * Math.PI * 4) * r * 0.13 * (1 - tt * 0.4); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
-    // capsule body
-    g.shadowColor = '#2f9fff'; g.shadowBlur = 18;
-    const grad = g.createLinearGradient(0, -r * 0.34, 0, r * 0.34);
-    grad.addColorStop(0, '#d4f0ff'); grad.addColorStop(0.5, '#5fc8ff'); grad.addColorStop(1, '#1c69ab');
-    g.fillStyle = grad; g.beginPath(); g.ellipse(0, 0, r * 0.6, r * 0.32, 0, 0, TAU); g.fill();
-    g.shadowBlur = 0; g.strokeStyle = 'rgba(220,245,255,0.9)'; g.lineWidth = r * 0.028; g.beginPath(); g.ellipse(0, 0, r * 0.6, r * 0.32, 0, 0, TAU); g.stroke();
-    // ribosomes / plasmids
-    g.fillStyle = 'rgba(20,80,130,0.55)';
-    for (let i = 0; i < 5; i++) { g.beginPath(); g.arc(-r * 0.32 + i * r * 0.16, Math.sin(i * 1.7) * r * 0.09, r * 0.055, 0, TAU); g.fill(); }
-    g.fillStyle = 'rgba(232,248,255,0.85)'; g.beginPath(); g.ellipse(r * 0.06, -r * 0.04, r * 0.15, r * 0.1, 0, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.ellipse(-r * 0.18, -r * 0.15, r * 0.2, r * 0.05, 0, 0, TAU); g.fill();
-  });
-  // --- Toxic Fungal Spore: spiky-coated, pitted ochre capsule ------------
-  SPR.spore = makeSprite(96, (g, r) => {
-    g.shadowColor = '#ffb84d'; g.shadowBlur = 22;
-    g.fillStyle = '#b78a4a'; g.beginPath();
-    const sp = 16; for (let i = 0; i <= sp; i++) { const a = i / sp * TAU, rr = r * 0.5 * (i % 2 ? 1.12 : 0.9), x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); g.fill();
-    g.shadowBlur = 0;
-    const grad = g.createRadialGradient(-r * 0.12, -r * 0.12, r * 0.05, 0, 0, r * 0.48);
-    grad.addColorStop(0, '#ffe6b0'); grad.addColorStop(0.5, '#d8a85f'); grad.addColorStop(1, '#74501e');
-    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, r * 0.45, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(74,46,12,0.6)';
-    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + 0.3, x = Math.cos(a) * r * 0.27, y = Math.sin(a) * r * 0.27; g.beginPath(); g.arc(x, y, r * 0.06, 0, TAU); g.fill(); }
-    g.fillStyle = 'rgba(58,34,8,0.7)'; g.beginPath(); g.arc(0, 0, r * 0.12, 0, TAU); g.fill();
-    g.fillStyle = 'rgba(255,246,212,0.45)'; g.beginPath(); g.ellipse(-r * 0.14, -r * 0.16, r * 0.1, r * 0.06, -0.5, 0, TAU); g.fill();
-  });
-  // --- Amoeboid Pseudopod: organic violet blob with vacuoles -------------
-  SPR.amoeboid = makeSprite(180, (g, r) => {
-    g.shadowColor = '#b07bff'; g.shadowBlur = 38;
-    const grad = g.createRadialGradient(-r * 0.1, -r * 0.1, r * 0.08, 0, 0, r * 0.78);
-    grad.addColorStop(0, '#ecdcff'); grad.addColorStop(0.45, '#c98bff'); grad.addColorStop(1, '#532a93');
-    g.fillStyle = grad; g.beginPath();
-    const lobes = 11; for (let i = 0; i <= lobes; i++) { const a = i / lobes * TAU, rr = r * (0.6 + 0.16 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 7)), x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); g.fill();
-    g.shadowBlur = 0; g.strokeStyle = 'rgba(222,192,255,0.5)'; g.lineWidth = r * 0.025; g.stroke();
-    g.fillStyle = 'rgba(150,90,210,0.5)';
-    for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + 0.5, x = Math.cos(a) * r * 0.32, y = Math.sin(a) * r * 0.32; g.beginPath(); g.arc(x, y, r * 0.1, 0, TAU); g.fill(); }
-    g.fillStyle = 'rgba(70,24,120,0.85)'; g.beginPath(); g.arc(0, 0, r * 0.23, 0, TAU); g.fill();
-    g.fillStyle = '#efe0ff'; g.beginPath(); g.arc(-r * 0.06, -r * 0.06, r * 0.09, 0, TAU); g.fill();
-  });
-  // --- Macrophage Sentinel: menacing ruffled red immune cell -------------
-  SPR.macrophage = makeSprite(300, (g, r) => {
-    g.shadowColor = '#ff3a3a'; g.shadowBlur = 55;
-    const grad = g.createRadialGradient(-r * 0.12, -r * 0.12, r * 0.1, 0, 0, r * 0.78);
-    grad.addColorStop(0, '#ffd2d2'); grad.addColorStop(0.4, '#ff7a7a'); grad.addColorStop(1, '#8a1414');
-    g.fillStyle = grad; g.beginPath();
-    const lobes = 22; for (let i = 0; i <= lobes; i++) { const a = i / lobes * TAU, rr = r * (0.64 + 0.06 * Math.sin(a * 6) + 0.03 * Math.sin(a * 13)), x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); g.fill();
-    g.shadowBlur = 12; g.strokeStyle = 'rgba(255,180,180,0.5)'; g.lineWidth = r * 0.02;
-    for (let i = 0; i < 22; i++) { const a = i / 22 * TAU; g.beginPath(); g.moveTo(Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.5); g.lineTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72); g.stroke(); }
-    g.shadowBlur = 0; g.fillStyle = 'rgba(180,30,30,0.6)';
-    for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + 0.4, x = Math.cos(a) * r * 0.38, y = Math.sin(a) * r * 0.38; g.beginPath(); g.arc(x, y, r * 0.07, 0, TAU); g.fill(); }
-    g.fillStyle = 'rgba(90,8,8,0.9)'; g.beginPath(); g.arc(0, 0, r * 0.27, 0, TAU); g.fill();
-    g.fillStyle = '#ffcaca'; g.beginPath(); g.arc(-r * 0.09, -r * 0.09, r * 0.09, 0, TAU); g.fill();
-  });
-  // --- Pickups -----------------------------------------------------------
-  // XP biomatter: an organic, blobby cell of cytoplasm with floating organelle
-  // specks. Colour = rarity tier (green/blue/purple/orange). Built per tier.
-  const xpBlob = (size, col, glow) => makeSprite(size, (g, r) => {
-    g.shadowColor = glow; g.shadowBlur = 11;
-    const grad = g.createRadialGradient(-r * 0.18, -r * 0.18, 1, 0, 0, r * 0.72);
-    grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.32, col); grad.addColorStop(1, glow);
-    g.fillStyle = grad; g.beginPath();
-    const lobes = 8;
-    for (let i = 0; i <= lobes; i++) { const a = i / lobes * TAU, rr = r * 0.6 * (1 + 0.14 * Math.sin(a * 3 + 0.6)); const x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); }
-    g.closePath(); g.fill();
-    g.shadowBlur = 0;
-    g.fillStyle = 'rgba(255,255,255,0.75)'; g.beginPath(); g.arc(-r * 0.14, -r * 0.14, r * 0.13, 0, TAU); g.fill();
-    g.globalAlpha = 0.55; g.fillStyle = glow;
-    g.beginPath(); g.arc(r * 0.2, r * 0.08, r * 0.1, 0, TAU); g.fill();
-    g.beginPath(); g.arc(r * 0.02, r * 0.24, r * 0.07, 0, TAU); g.fill();
-    g.globalAlpha = 1;
-  });
-  SPR.xp0 = xpBlob(22, '#9dffb0', '#2fae50');    // green  · ×1.0 common
-  SPR.xp1 = xpBlob(25, '#9fd6ff', '#2f7fd0');    // blue   · ×1.5 uncommon
-  SPR.xp2 = xpBlob(28, '#c79bff', '#7a3ec8');    // purple · ×2.0 rare
-  SPR.xp3 = xpBlob(32, '#ffce8a', '#d07a1f');    // orange · ×3.0 legendary
-  SPR.biomass = SPR.xp0;                           // fallback alias
-  // Cellular Swarm: the same XP reskinned as Glucose molecules (C6H12O6) — the
-  // factual substrate of cellular respiration. A blue/white hexagonal pyranose
-  // ring with atoms at the vertices; tier = brightness so rarity stays legible.
-  const glucoseNode = (size, ring, core) => makeSprite(size, (g, r) => {
-    g.shadowColor = '#bfe6ff'; g.shadowBlur = 12;
-    const grad = g.createRadialGradient(0, 0, 1, 0, 0, r * 0.82);
-    grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.42, core); grad.addColorStop(1, 'rgba(70,130,210,0)');
-    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, r * 0.82, 0, TAU); g.fill();
-    g.shadowBlur = 0;
-    const R = r * 0.5, verts = [];
-    g.strokeStyle = ring; g.lineWidth = Math.max(1.6, r * 0.09); g.beginPath();
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU - Math.PI / 2, x = Math.cos(a) * R, y = Math.sin(a) * R; verts.push([x, y]); i ? g.lineTo(x, y) : g.moveTo(x, y); }
-    g.closePath(); g.stroke();
-    g.fillStyle = '#ffffff';
-    for (const [x, y] of verts) { g.beginPath(); g.arc(x, y, r * 0.12, 0, TAU); g.fill(); }        // C/O atoms
-    g.fillStyle = 'rgba(255,255,255,0.9)'; g.beginPath(); g.arc(0, 0, r * 0.15, 0, TAU); g.fill();  // bright core
-  });
-  SPR.gluc0 = glucoseNode(22, 'rgba(165,208,255,0.95)', 'rgba(120,180,255,0.55)');  // pale blue  · common
-  SPR.gluc1 = glucoseNode(25, 'rgba(192,226,255,0.98)', 'rgba(150,205,255,0.60)');  // brighter   · uncommon
-  SPR.gluc2 = glucoseNode(28, 'rgba(216,240,255,1)',    'rgba(180,225,255,0.66)');  // cyan-white · rare
-  SPR.gluc3 = glucoseNode(32, 'rgba(242,252,255,1)',    'rgba(210,240,255,0.72)');  // white-hot  · legendary
-  SPR.biomassBig = makeSprite(30, (g, r) => {
-    g.shadowColor = '#6dff8a'; g.shadowBlur = 16; g.fillStyle = '#d6ffe0';
-    g.beginPath(); g.arc(0, 0, r * 0.5, 0, TAU); g.fill();
-    g.shadowBlur = 0; g.fillStyle = '#6dff8a'; g.beginPath(); g.arc(0, 0, r * 0.3, 0, TAU); g.fill();
-  });
-  SPR.nutrient = makeSprite(26, (g, r) => {
-    g.shadowColor = '#9dff5f'; g.shadowBlur = 12; g.fillStyle = '#d6ffb0';
-    g.beginPath();
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU - Math.PI / 2; const x = Math.cos(a) * r * 0.5, y = Math.sin(a) * r * 0.5; i ? g.lineTo(x, y) : g.moveTo(x, y); }
-    g.closePath(); g.fill();
-    g.shadowBlur = 0; g.fillStyle = '#4fae33'; g.beginPath(); g.arc(0, 0, r * 0.22, 0, TAU); g.fill();
-  });
-  SPR.coin = makeSprite(24, (g, r) => {
-    g.shadowColor = '#ffd166'; g.shadowBlur = 14; g.fillStyle = '#ffe9a8';
-    g.beginPath(); g.arc(0, 0, r * 0.55, 0, TAU); g.fill();
-    g.shadowBlur = 0; g.strokeStyle = '#a8791f'; g.lineWidth = 2;
-    g.beginPath(); g.arc(0, 0, r * 0.55, 0, TAU); g.stroke();
-    g.fillStyle = '#a8791f'; g.font = `bold ${r * 0.7}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText('⬡', 0, 0);
-  });
-  SPR.chest = makeSprite(40, (g, r) => {
-    g.shadowColor = '#ffd166'; g.shadowBlur = 20; g.fillStyle = '#ffd166';
-    g.fillRect(-r * 0.5, -r * 0.32, r, r * 0.7);
-    g.shadowBlur = 0; g.fillStyle = '#8a6a1a'; g.fillRect(-r * 0.5, -r * 0.05, r, r * 0.12);
-    g.fillStyle = '#fff3cf'; g.fillRect(-r * 0.08, -r * 0.1, r * 0.16, r * 0.22);
-  });
-  // --- Projectiles -------------------------------------------------------
-  SPR.dart = makeSprite(20, (g, r) => {
-    g.shadowColor = '#b07bff'; g.shadowBlur = 10; g.fillStyle = '#e6d4ff';
-    g.beginPath(); g.moveTo(r * 0.8, 0); g.lineTo(-r * 0.5, -r * 0.28); g.lineTo(-r * 0.5, r * 0.28); g.closePath(); g.fill();
-  });
-  SPR.needle = makeSprite(20, (g, r) => {
-    g.shadowColor = '#5fc8ff'; g.shadowBlur = 10; g.fillStyle = '#dff3ff';
-    g.beginPath(); g.moveTo(r * 0.85, 0); g.lineTo(-r * 0.55, -r * 0.22); g.lineTo(-r * 0.3, 0); g.lineTo(-r * 0.55, r * 0.22); g.closePath(); g.fill();
-    g.shadowBlur = 0; g.strokeStyle = '#5fc8ff'; g.lineWidth = 1; g.stroke();
-  });
-  SPR.acid = makeSprite(24, (g, r) => {
-    g.shadowColor = '#9dff5f'; g.shadowBlur = 12; blob(g, r * 0.7, 'rgba(157,255,95,0.95)', '#e8ffd0', 0.9);
-  });
-  SPR.toxglob = makeSprite(20, (g, r) => {
-    g.shadowColor = '#c08bff'; g.shadowBlur = 10; blob(g, r * 0.7, 'rgba(180,120,255,0.9)', '#e6d4ff', 0.8);
-  });
-}
 
 /* ======================================================================== *
  *  SECTION 10 — SPATIAL PARTITION SYSTEM (QUADTREE)                          *
@@ -2996,7 +2745,7 @@ function spawnEnemy(typeId, x, y, opts = {}) {
   e.hitFlash = 0; e.amplify = 0; e.amplifyT = 0; e.bleed = 0; e.bleedT = 0; e.bleedTick = 0;
   e.paralyze = 0; e.slow = 0; e.slowT = 0; e.contactCd = 0;
   e.infected = 0; e.infectT = 0; e.charmed = 0; e.synCd = 0;
-  e.phase = rand(0, TAU); e.dashCd = rand(2, 4); e.dashT = 0;
+  e.phase = rand(0, TAU); e.dashCd = rand(2, 4); e.dashT = 0; e.animOff = nextAnimOffset();
   e.mortarT = rand(1.2, 2.8); e.anchored = false; e.leechCd = 1.5; e.tendrilT = 0;
   if (opts.sub) { e.speed *= 2; e.angle = opts.dashAngle != null ? opts.dashAngle : rand(0, TAU); e.subLife = 2.2; e.maxHp = e.hp = def.hp; }
   if (e.boss) initBoss(e);
@@ -3024,6 +2773,14 @@ function dishClamp(o, pad) {
   if (d > lim && d > 0) { const k = lim / d; o.x *= k; o.y *= k; return true; }
   return false;
 }
+/* Anything the player has to reach or stand in — chests and every other pickup,
+ * objective zones, boost pads, terrain — is placed wholly inside the glass, with
+ * a little clearance so it never sits half-buried in the rim. Most of these spawn
+ * at an offset from the player in a random direction, so near the wall that
+ * offset used to land them out in the void, where they could never be collected
+ * (the "why is the chest out there" bug). */
+const DISH_CLEAR = 28;
+function dishPlace(o, r) { dishClamp(o, (r || 0) + DISH_CLEAR); return o; }
 
 /* ---- Pickups ----------------------------------------------------------- */
 /* ---- Floor power-ups (consumable drops: magnet, health, speed, bomb, …) --- */
@@ -3036,8 +2793,6 @@ const POWERS = {
   bomb:   { icon: '💥', color: '#ff5a5a', name: 'Lysis Burst',    note: 'detonates the whole screen' },
   lure:   { icon: '💠', color: '#6dffb0', name: 'Chemoattractant', note: 'grazers swim to you · 9s' },
 };
-/* Artwork for the power-up capsules; anything unmapped falls back to its glyph. */
-const POWER_ART = { magnet: 'chemMagnet', health: 'biomassBig', bomb: 'bioNuke', speed: 'iconSpeed', frenzy: 'iconOffense', lure: 'evoPoint', freeze: 'cryoGlyph' };
 const POWER_BAG = ['magnet', 'magnet', 'magnet', 'health', 'health', 'health', 'speed', 'speed', 'frenzy', 'frenzy', 'freeze', 'bomb', 'lure', 'lure'];
 function pickPowerType() { return pick(POWER_BAG); }
 /* Rare from normal kills; guaranteed from elites (bosses drop them on death). */
@@ -3083,6 +2838,9 @@ function spawnPickup(kind, x, y, value) {
   pk.dx = rand(-40, 40); pk.dy = rand(-60, -10); pk.magnet = false;
   pk.r = kind === 'chest' ? 16 : kind === 'power' ? 13 : kind === 'radical' ? 10 : kind === 'coin' ? 9 : kind === 'heal' ? 10 : kind === 'nutrient' ? 8 : 7;
   pk.life = (kind === 'chest' || kind === 'nutrient') ? 9999 : (kind === 'radical' ? 26 : (kind === 'power' ? 45 : ((kind === 'xp' || kind === 'coin') ? 60 : 30))); pk.born = game.time; pk.bob = rand(0, TAU);
+  // Drops inherit the position of whatever died or finished there; keep them
+  // inside the dish. Chests get extra room so they read as clearly in-bounds.
+  dishPlace(pk, pk.r + (kind === 'chest' ? 30 : 0));
   game.pickups.push(pk);
   if (kind === 'xp') game.xpOrbsAlive++;
   return pk;
@@ -3216,7 +2974,8 @@ function triggerExtinctionEvent(endless = false) {
   for (const e of game.enemies.slice()) { if (!e.boss && !e.elite) { spawnParticles(e.x, e.y, e.def.glow, 4, { life: 0.4 }); killEnemyQuiet(e); } }
   game.director.weight = 0;
   const hpMul = endless ? (1 + game.director.endlessWave * 0.6) : 1;
-  const boss = spawnEnemy('macrophage', game.player.x, game.player.y - camHalfDiag() - 120, { hpMul });
+  const bp = dishPlace({ x: game.player.x, y: game.player.y - camHalfDiag() - 120 }, ENEMIES.macrophage.radius);
+  const boss = spawnEnemy('macrophage', bp.x, bp.y, { hpMul });
   game.boss = boss; game.bossSpawned = true; Music.beginBoss();
   bigBanner(endless ? `WAVE ${game.director.endlessWave} · MACROPHAGE SENTINEL` : 'EXTINCTION EVENT — MACROPHAGE SENTINEL');
   game.shake = 24; game.flash = 0.4; game.flashColor = 'rgba(255,40,40,'; sfx('boss');
@@ -3821,6 +3580,7 @@ function updateEnemies(dt) {
       e.charmT -= dt;
       if (e.charmT <= 0) { charmImplode(e); killEnemy(e); continue; }
       const foe = nearestCharmFoe(e);
+      dishClamp(e, e.r);
       if (foe) { const a = angTo(e.x, e.y, foe.x, foe.y); e.x += Math.cos(a) * e.speed * 1.2 * dt; e.y += Math.sin(a) * e.speed * 1.2 * dt;
         if (dist2(e.x, e.y, foe.x, foe.y) < (e.r + foe.r) * (e.r + foe.r) && e.contactCd <= 0) { const { dmg } = computeDamage(e.damage * 2); damageEnemy(foe, dmg, { knockback: 60, fromX: e.x, fromY: e.y }); e.contactCd = 0.4; } }
       continue;
@@ -3930,6 +3690,10 @@ function updateEnemies(dt) {
         if (dd > 0 && dd < minD * minD) { const inv = 1 / Math.sqrt(dd); sx += dx * inv; sy += dy * inv; } }
       e.x += sx * 22 * dt; e.y += sy * 22 * dt;
     }
+    // Knockback (even while paralysed), crowd separation and riptide currents all
+    // move enemies after the movement clamp above; settle them back inside the
+    // glass so nothing — least of all a chest-dropping elite — dies in the void.
+    dishClamp(e, e.r);
 
     // ---- contact: eat prey, or take contact damage ----
     const rr = e.r + p.r;
@@ -4179,24 +3943,13 @@ function updateSwarm(dt) {
 function drawSwarm(t) {
   for (const f of game.swarm) {
     if (!onScreen(f.x, f.y, f.r + 20)) continue;
-    const wob = 1 + 0.1 * Math.sin(t * 5 + f.angle);
-    ctx.save(); ctx.translate(f.x, f.y);
-    ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(0, 0, 1, 0, 0, f.r * 2);
-    g.addColorStop(0, 'rgba(157,255,95,0.4)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, f.r * 2, 0, TAU); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-    if (ART.cloneCell) {                       // hand-drawn daughter cell
-      const d = f.r * 2 * ART_SCALE.cloneCell * wob;
-      ctx.rotate(f.angle);
-      if (f.hitFlash > 0) { ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 16; }
-      ctx.drawImage(ART.cloneCell, -d / 2, -d / 2, d, d);
-    } else {
-      ctx.fillStyle = f.hitFlash > 0 ? '#ffffff' : 'rgba(150,235,110,0.95)';
-      ctx.beginPath(); ctx.ellipse(0, 0, f.r * wob, f.r / wob, f.angle, 0, TAU); ctx.fill();
-      ctx.strokeStyle = 'rgba(205,255,150,0.8)'; ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.fillStyle = 'rgba(40,110,30,0.85)'; ctx.beginPath(); ctx.arc(0, 0, f.r * 0.4, 0, TAU); ctx.fill();
-    }
+    // Daughter cells are the same species as the lead cell (mitosis copies it).
+    const A = anim('pc_' + game.character) || anim('pc_paramecium');
+    if (f.animOff == null) f.animOff = nextAnimOffset();
+    const fr = animFrame(A, t, f.animOff), sc = f.r / A.body;
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.angle); ctx.scale(sc, sc);
+    ctx.drawImage(fr, -fr.width / 2, -fr.height / 2);
+    if (f.hitFlash > 0) { ctx.globalAlpha = Math.min(1, f.hitFlash * 4) * 0.85; ctx.drawImage(silhouette(fr, '#ffffff'), -fr.width / 2, -fr.height / 2); }
     ctx.restore();
     if (f.hp < f.maxHp) { const w = f.r * 1.8, hpf = clamp(f.hp / f.maxHp, 0, 1);
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(f.x - w / 2, f.y - f.r - 7, w, 2.5);
@@ -4350,6 +4103,7 @@ function updatePickups(dt) {
     } else if (pk.kind !== 'chest') {
       // brief outward scatter on spawn, then it rests in place — no drift toward the player
       pk.x += pk.dx * dt; pk.y += pk.dy * dt; pk.dx -= pk.dx * 3 * dt; pk.dy -= pk.dy * 3 * dt;
+      if (pk.dx * pk.dx + pk.dy * pk.dy > 1) dishPlace(pk, pk.r);   // the pop-out scatter can't carry it through the glass
     }
     const rr = p.r + pk.r + 4;
     if (d2 < rr * rr || (pk.kind !== 'chest' && pk.magnet && d2 < 18 * 18)) {
@@ -4523,11 +4277,12 @@ function spawnEnvHazard() {
   const kind = pick(['pool', 'vent', 'current', 'pool', 'current']);      // pools/currents a bit commoner
   const def = ENV_TYPES[kind];
   const a = rand(0, TAU), dst = camHalfDiag() + rand(120, 520);
-  game.env.push({
+  const h = {
     kind, x: game.player.x + Math.cos(a) * dst, y: game.player.y + Math.sin(a) * dst,
     r: rand(def.r[0], def.r[1]), color: def.color, tick: 0,
     cycle: rand(2.2, 3.6), phase: rand(0, 3), flow: rand(0, TAU), born: game.time,
-  });
+  };
+  game.env.push(dishPlace(h, h.r));
 }
 function updateEnvironment(dt) {
   const p = game.player;
@@ -4571,11 +4326,11 @@ function updateEnvironment(dt) {
 function spawnBoostPad() {
   const rIdx = rollBoostRarity();
   const a = rand(0, TAU), dst = rand(380, 640);
-  game.pads.push({
+  game.pads.push(dishPlace({
     x: game.player.x + Math.cos(a) * dst, y: game.player.y + Math.sin(a) * dst,
     r: 118, rarityIdx: rIdx, stat: pick(BOOST_STATS),
     progress: 0, need: BOOST_RARITIES[rIdx].channel, life: 45,
-  });
+  }, 118));
 }
 function applyBoost(pad) {
   const rar = BOOST_RARITIES[pad.rarityIdx], stat = pad.stat, v = stat.values[pad.rarityIdx];
@@ -4631,6 +4386,9 @@ function startObjective() {
     type, def: OBJ_DEFS[type], x: p.x + Math.cos(a) * dst, y: p.y + Math.sin(a) * dst,
     r: 150, time: 0, limit: 32, state: 'active', meter: 0, need: 0, count: 0, target: null,
   };
+  // The whole zone must be inside the glass: a hold zone you can't stand in, or
+  // a reward chest dropped at its centre in the void, is unwinnable.
+  dishPlace(o, o.r);
   if (type === 'hold')         { o.limit = 30; o.holdNeed = 8; }
   else if (type === 'purge')   { o.limit = 35; o.need = 12 + Math.floor(game.time / 120) * 4; }
   else if (type === 'collect') { o.limit = 35; o.need = 6; spawnNutrients(o); }
@@ -4755,9 +4513,8 @@ function render(time) {
   ctx.save(); ctx.globalAlpha = 0.5;
   for (const a of AMBIENT) {
     const px = a.x - cam.x * a.p + view.w / 2, py = a.y - cam.y * a.p + view.h / 2;
-    const g = ctx.createRadialGradient(px, py, 0, px, py, a.r);
-    g.addColorStop(0, a.c); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, a.r, 0, TAU); ctx.fill();
+    if (px < -a.r || py < -a.r || px > view.w + a.r || py > view.h + a.r) continue;
+    ctx.drawImage(bokehSprite(a.c), px - a.r, py - a.r, a.r * 2, a.r * 2);   // cached disc, no per-frame gradient
   }
   ctx.restore();
 
@@ -4823,6 +4580,7 @@ function drawDishRim(t) {
   ctx.restore();
 }
 
+const PLAYER_VIS = 1.2;
 function drawPlayer(t) {
   const p = game.player, viz = charViz();
   // Vacuum radius — always faintly drawn so the Phytoplankton upgrades are
@@ -4874,7 +4632,7 @@ function drawPlayer(t) {
   }
   ctx.save(); ctx.translate(p.x, p.y);
   const lowHp = p.hp / p.maxHp < 0.3;
-  const pulse = 1 + 0.05 * Math.sin(t * (lowHp ? 14 : 5));
+  const pulse = 1 + (lowHp ? 0.04 : 0.015) * Math.sin(t * (lowHp ? 14 : 3));
   const R = p.r * pulse;
   const glow = p.invulnTrail > 0 ? '#ffffff' : (lowHp ? '#ff5a5a' : viz.glow);
 
@@ -4884,88 +4642,27 @@ function drawPlayer(t) {
   if (p.powerSpeed > 0) { ctx.save(); ctx.globalAlpha = 0.4; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
     const ba = p.angle + Math.PI; for (let k = 1; k <= 3; k++) { ctx.beginPath(); ctx.arc(Math.cos(ba) * k * 6, Math.sin(ba) * k * 6, R - k * 2, p.angle - 0.6, p.angle + 0.6); ctx.stroke(); } ctx.restore(); }
 
-  // --- membrane body (oriented + elongated along the movement axis) ---
-  ctx.save();
-  ctx.rotate(p.angle);
-  ctx.scale(viz.elong, 1 / Math.sqrt(viz.elong));
-  ctx.shadowColor = glow; ctx.shadowBlur = (p.surge > 0 || p.powerSpeed > 0 || p.invulnTrail > 0) ? 34 : 22;
-  drawLivingCell(ctx, R, viz.glow, t, p.weapons.some(w => w.apex) ? 0.14 : 0.055);
+  // --- the specimen itself: pre-rendered, animated, true to the cell line ---
+  const A = anim('pc_' + game.character) || anim('pc_paramecium');
+  const fr = animFrame(A, t), fw = fr.width, sc = R * PLAYER_VIS / A.body;   // drawn a touch larger than the hitbox so the hero reads first
+  ctx.save(); ctx.rotate(p.angle); ctx.scale(sc, sc);
+  if (p.surge > 0 || p.powerSpeed > 0 || p.invulnTrail > 0 || lowHp) {      // state glow, baked silhouette — no live blur
+    ctx.save(); ctx.globalAlpha = lowHp ? 0.25 + 0.25 * Math.sin(t * 14) : 0.4; ctx.scale(1.14, 1.14);
+    ctx.drawImage(silhouette(fr, glow), -fw / 2, -fw / 2); ctx.restore();
+  }
+  ctx.drawImage(fr, -fw / 2, -fw / 2);
+  if (p.hitFlash > 0) { ctx.globalAlpha = FX.world(Math.min(1, p.hitFlash * 3)) * 0.8; ctx.drawImage(silhouette(fr, '#ff9a9a'), -fw / 2, -fw / 2); }
   ctx.restore();
-  ctx.shadowBlur = 0;
 
-  // --- surface feature (the visual identity of each cell line) ---
-  if (viz.feature === 'cilia') {
-    ctx.strokeStyle = glow; ctx.globalAlpha = 0.7; ctx.lineWidth = 2;
-    for (let i = 0; i < 20; i++) { const a = i / 20 * TAU + t * 0.6; const beat = 4 + 3 * Math.sin(t * 8 + i);
-      ctx.beginPath(); ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R); ctx.lineTo(Math.cos(a) * (R + beat), Math.sin(a) * (R + beat)); ctx.stroke(); }
-    ctx.globalAlpha = 1;
-  } else if (viz.feature === 'flagellum') {                 // Euglena — one long whip at the front
-    const fa = p.angle; ctx.strokeStyle = glow; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let i = 0; i <= 24; i++) { const tt = i / 24, len = R * 0.8 + tt * R * 2.6, wob = Math.sin(tt * Math.PI * 3 - t * 10) * R * 0.45 * tt;
-      const bx = Math.cos(fa) * len + Math.cos(fa + Math.PI / 2) * wob, by = Math.sin(fa) * len + Math.sin(fa + Math.PI / 2) * wob;
-      i ? ctx.lineTo(bx, by) : ctx.moveTo(bx, by); }
-    ctx.stroke();
-  } else if (viz.feature === 'vibrio') {                    // Bdellovibrio — corkscrew flagellum at the rear
-    const ra = p.angle + Math.PI; ctx.strokeStyle = glow; ctx.lineWidth = 2; ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let i = 0; i <= 20; i++) { const tt = i / 20, len = R * 0.7 + tt * R * 2.1, wob = Math.sin(tt * Math.PI * 4 - t * 14) * R * 0.32 * tt;
-      const bx = Math.cos(ra) * len + Math.cos(ra + Math.PI / 2) * wob, by = Math.sin(ra) * len + Math.sin(ra + Math.PI / 2) * wob;
-      i ? ctx.lineTo(bx, by) : ctx.moveTo(bx, by); }
-    ctx.stroke();
-  } else if (viz.feature === 'pseudopods') {                // Phagocyte — internal vacuoles (membrane already ruffled)
-    ctx.fillStyle = 'rgba(150,180,205,0.4)';
-    for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + t * 0.3, x = Math.cos(a) * R * 0.45, y = Math.sin(a) * R * 0.45;
-      ctx.beginPath(); ctx.arc(x, y, R * 0.14, 0, TAU); ctx.fill(); }
-  } else if (viz.feature === 'bud') {                       // Yeast — thick wall + a budding daughter cell
-    ctx.strokeStyle = 'rgba(255,209,102,0.55)'; ctx.lineWidth = R * 0.12; ctx.beginPath(); ctx.arc(0, 0, R * 0.9, 0, TAU); ctx.stroke();
-    const ba = -0.7, bx = Math.cos(ba) * R * 1.05, by = Math.sin(ba) * R * 1.05, br = R * 0.5;
-    ctx.shadowColor = glow; ctx.shadowBlur = 14;
-    const bg = ctx.createRadialGradient(bx - br * 0.2, by - br * 0.2, 1, bx, by, br); bg.addColorStop(0, viz.body[0]); bg.addColorStop(1, viz.body[2]);
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
-  } else if (viz.feature === 'colony') {                    // Volvox — many daughter cells around the sphere
-    ctx.shadowColor = glow; ctx.shadowBlur = 6; ctx.fillStyle = 'rgba(120,255,200,0.85)';
-    for (let i = 0; i < 14; i++) { const a = i / 14 * TAU + t * 0.2, x = Math.cos(a) * R * 0.62, y = Math.sin(a) * R * 0.62;
-      ctx.beginPath(); ctx.arc(x, y, R * 0.12, 0, TAU); ctx.fill(); }
-    ctx.shadowBlur = 0;
-    for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + 0.5; ctx.beginPath(); ctx.arc(Math.cos(a) * R * 0.3, Math.sin(a) * R * 0.3, R * 0.08, 0, TAU); ctx.fill(); }
-  } else if (viz.feature === 'tardigrade') {                // Water bear — stubby legs + body segments
-    ctx.save(); ctx.rotate(p.angle);
-    ctx.strokeStyle = glow; ctx.lineWidth = Math.max(2.5, R * 0.16); ctx.lineCap = 'round'; ctx.globalAlpha = 0.85;
-    for (let i = 0; i < 4; i++) { const lx = -R * 0.55 + i * (R * 0.37);
-      for (const sgn of [-1, 1]) { const wob = Math.sin(t * 9 + i + (sgn > 0 ? 0 : 1.6)) * R * 0.14;
-        ctx.beginPath(); ctx.moveTo(lx, sgn * R * 0.5); ctx.lineTo(lx + wob, sgn * R * 0.92); ctx.stroke(); } }
-    ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(150,95,40,0.45)'; ctx.lineWidth = 2;
-    for (let i = 1; i < 4; i++) { const sx = -R * 0.45 + i * (R * 0.3); ctx.beginPath(); ctx.moveTo(sx, -R * 0.5); ctx.lineTo(sx, R * 0.5); ctx.stroke(); }
-    ctx.restore();
-  } else if (viz.feature === 'slime') {                     // Slime mold — branching internal vein network
-    ctx.strokeStyle = 'rgba(190,235,40,0.6)'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + t * 0.15;
-      ctx.beginPath(); ctx.moveTo(0, 0);
-      for (let j = 1; j <= 4; j++) { const rr = R * 0.22 * j, aa = a + Math.sin(t * 2 + i + j) * 0.32; ctx.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr); }
-      ctx.stroke(); }
-    ctx.fillStyle = 'rgba(225,255,150,0.7)';
-    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + t * 0.15; ctx.beginPath(); ctx.arc(Math.cos(a) * R * 0.85, Math.sin(a) * R * 0.85, R * 0.1 + R * 0.03 * Math.sin(t * 4 + i), 0, TAU); ctx.fill(); }
-  } else if (viz.feature === 'radiolarian') {               // Silica shell — radial spikes + hex lattice
-    ctx.strokeStyle = glow; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.85;
-    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + t * 0.1; ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * 0.7, Math.sin(a) * R * 0.7); ctx.lineTo(Math.cos(a) * (R + 9), Math.sin(a) * (R + 9)); ctx.stroke(); }
-    for (const [rad, off] of [[0.7, 0], [0.42, 0.5]]) {
-      ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * TAU + off + t * 0.1, x = Math.cos(a) * R * rad, y = Math.sin(a) * R * rad; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.closePath(); ctx.stroke();
-    }
+  // --- shield: a membrane bubble around the whole organism ---
+  if (p.shieldHp > 0) {
+    const reach = R * PLAYER_VIS * (SPEC_DEFS['pc_' + game.character]?.reach || 1.4) + 5, k = p.shieldHp / p.maxShield;
+    ctx.globalAlpha = 0.12 + 0.3 * k; ctx.strokeStyle = viz.glow; ctx.lineWidth = 1.75;
+    ctx.setLineDash([reach * 0.5, reach * 0.12]); ctx.lineDashOffset = -t * 20;
+    ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = 0.05 + 0.08 * k; ctx.fillStyle = viz.glow; ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill();
     ctx.globalAlpha = 1;
   }
-
-  // --- nucleus (skip the big central one for the colony) ---
-  if (viz.feature !== 'colony') {
-    ctx.fillStyle = viz.nucleus[0]; ctx.beginPath(); ctx.arc(0, 0, R * 0.4, 0, TAU); ctx.fill();
-    ctx.fillStyle = viz.nucleus[1]; ctx.beginPath(); ctx.arc(-R * 0.12, -R * 0.12, R * 0.17, 0, TAU); ctx.fill();
-  }
-  // --- eyespot (Euglena) ---
-  if (viz.eyespot) { ctx.fillStyle = viz.eyespot; ctx.beginPath(); ctx.arc(Math.cos(p.angle) * R * 0.45, Math.sin(p.angle) * R * 0.45, R * 0.13, 0, TAU); ctx.fill(); }
-
-  // --- shield ring (tinted to the cell's glow) ---
-  if (p.shieldHp > 0) { ctx.globalAlpha = 0.25 + 0.4 * (p.shieldHp / p.maxShield); ctx.strokeStyle = glow; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(0, 0, R + 9, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
   ctx.restore();
 }
 
@@ -4977,93 +4674,77 @@ function tintFor(e) {
 }
 /* Eatable prey (Chlorella) — a soft green grazer, visually unlike any threat,
  * with an "eat me" dashed ring when the player closes in. */
-function drawPrey(e, t) {
-  const wob = 1 + 0.13 * Math.sin(t * 4 + e.phase);
-  ctx.save(); ctx.translate(e.x, e.y);
-  ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(0, 0, 1, 0, 0, e.r * 2.1);
-  g.addColorStop(0, 'rgba(157,255,95,0.45)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, e.r * 2.1, 0, TAU); ctx.fill();
-  ctx.globalCompositeOperation = 'source-over';
-  if (ART.grazer) {                                   // hand-drawn Chlorella
-    const d = e.r * 2 * ART_SCALE.grazer * wob;
-    ctx.rotate(e.angle);
-    if (e.hitFlash > 0) { ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 18; }
-    ctx.drawImage(ART.grazer, -d / 2, -d / 2, d, d);
-  } else {
-    ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : 'rgba(120,230,90,0.95)';   // grazers can be shot now
-    ctx.beginPath(); ctx.ellipse(0, 0, e.r * wob, e.r / wob, e.angle, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(205,255,150,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = 'rgba(40,120,30,0.85)';
-    for (let k = 0; k < 3; k++) { const a = e.phase + k * 2.1; ctx.beginPath(); ctx.arc(Math.cos(a) * e.r * 0.42, Math.sin(a) * e.r * 0.42, e.r * 0.2, 0, TAU); ctx.fill(); }
-  }
+/* Draw one animated specimen frame at an entity, scaled so the art's body
+ * radius matches its hitbox; flashes white on a hit and takes a status tint. */
+function drawSpecimen(A, e, t, ang, sc, flash, tint, alpha) {
+  const fr = animFrame(A, t, e.animOff || 0), w = fr.width, h = fr.height;
+  ctx.save(); ctx.translate(e.x, e.y); if (ang) ctx.rotate(ang); ctx.scale(sc, sc);
+  if (alpha != null) ctx.globalAlpha = alpha;
+  ctx.drawImage(fr, -w / 2, -h / 2);
+  if (tint) { ctx.globalAlpha = 0.42; ctx.drawImage(silhouette(fr, tint), -w / 2, -h / 2); }
+  if (flash > 0) { ctx.globalAlpha = FX.world(Math.min(1, flash)) * 0.9; ctx.drawImage(silhouette(fr, '#ffffff'), -w / 2, -h / 2); }
   ctx.restore();
+}
+/* Eatable prey (Chlorella) — a soft green grazer, visually unlike any threat,
+ * with an "eat me" dashed ring when the player closes in. */
+function drawPrey(e, t) {
+  const A = anim('algae');
+  drawSpecimen(A, e, t, e.angle, e.r / A.body * A.vis, e.hitFlash * 4, null);
   // wounded pip, so a half-killed grazer is readable
   if (e.hp < e.maxHp) { const w = e.r * 1.8, f = clamp(e.hp / e.maxHp, 0, 1);
-    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(e.x - w / 2, e.y - e.r - 8, w, 2.5);
-    ctx.fillStyle = '#9dff5f'; ctx.fillRect(e.x - w / 2, e.y - e.r - 8, w * f, 2.5); }
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(e.x - w / 2, e.y - e.r - 9, w, 2.5);
+    ctx.fillStyle = '#9dff5f'; ctx.fillRect(e.x - w / 2, e.y - e.r - 9, w * f, 2.5); }
   const dp = dist(e.x, e.y, game.player.x, game.player.y);
   if (game.player.preyLure > 0) {           // being reeled in by the Chemoattractant
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = 'rgba(109,255,176,0.75)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 5 + 3 * Math.sin(t * 9 + e.phase), 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(e.x, e.y, e.r * 1.3 + 5 + 3 * Math.sin(t * 9 + e.phase), 0, TAU); ctx.stroke();
     ctx.restore();
   } else if (dp < 210) { ctx.save(); ctx.globalAlpha = clamp((210 - dp) / 210, 0, 1) * 0.6; ctx.strokeStyle = '#9dff5f';
-    ctx.setLineDash([4, 5]); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 7 + 2 * Math.sin(t * 6), 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.restore(); }
+    ctx.setLineDash([4, 5]); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * 1.3 + 7 + 2 * Math.sin(t * 6), 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.restore(); }
 }
 function drawEnemies(t) {
   const es = game.enemies;
   for (let i = 0; i < es.length; i++) {
     const e = es[i]; if (e.dead) continue;
-    if (!onScreen(e.x, e.y, e.r + 30)) continue;
+    if (!onScreen(e.x, e.y, e.r * 2 + 30)) continue;
     if (e.eatable) { drawPrey(e, t); continue; }
-    const SWARM_SPR = { influenza: 'virus', ecoli: 'bacterium', parasite: 'spore', cancer: 'amoeboid' };
-    const sprKey = SPR[e.type] ? e.type : (SWARM_SPR[e.type] || 'virus');
-    const spr = SPR[sprKey] || SPR.virus;
-    // artwork carries its own padding factor; procedural sprites keep the old fudge
-    const pad = (ART[sprKey] === spr) ? (ART_SCALE[sprKey] || 1) : (e.boss ? 1 : 1.15);
-    const scale = (e.r * 2) / spr.width * pad;
-    ctx.save(); ctx.translate(e.x, e.y);
-    if (e.behavior !== 'mortar') ctx.rotate(e.angle + (e.type === 'virus' ? t * 1.5 : 0));
-    ctx.scale(scale, scale);
-    if (e.charmed) { ctx.globalAlpha = 0.85; }
-    ctx.drawImage(spr, -spr.width / 2, -spr.height / 2);
-    ctx.restore();
-    // Golden Plasmid objective target — unmistakable gold aura
+    const A = anim(e.type) || anim('virus');
+    const sc = e.r / A.body * A.vis;
+    // Golden Plasmid objective target — unmistakable gold aura under the cell
     if (e.golden) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = 'rgba(255,209,102,0.9)'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 6 + 2 * Math.sin(t * 8), 0, TAU); ctx.stroke();
-      ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 18;
-      ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.stroke(); ctx.restore();
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r * 1.45 + 6 + 2 * Math.sin(t * 8), 0, TAU); ctx.stroke();
+      ctx.drawImage(bokehSprite('rgba(255,209,102,0.55)'), e.x - e.r * 2.2, e.y - e.r * 2.2, e.r * 4.4, e.r * 4.4);
+      ctx.restore();
     }
-    // hit flash
-    if (e.hitFlash > 0) { ctx.save(); ctx.globalAlpha = FX.world(e.hitFlash * 4); ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.fill(); ctx.restore(); }
-    const tint = tintFor(e);
-    if (tint) { ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = tint; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.fill(); ctx.restore(); }
+    drawSpecimen(A, e, t, A.noRotate ? 0 : e.angle, sc, e.hitFlash * 4, tintFor(e), e.charmed ? 0.85 : null);
     // amoeboid tendril
-    if (e.tendrilActive) { ctx.save(); ctx.strokeStyle = 'rgba(201,139,255,0.6)'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(game.player.x, game.player.y); ctx.stroke(); ctx.restore(); }
+    if (e.tendrilActive) { ctx.save(); ctx.strokeStyle = 'rgba(201,139,255,0.6)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.quadraticCurveTo((e.x + game.player.x) / 2 + Math.sin(t * 7) * 18, (e.y + game.player.y) / 2 + Math.cos(t * 6) * 18, game.player.x, game.player.y); ctx.stroke(); ctx.restore(); }
     // small enemy HP bar when hurt
     if (!e.boss && e.hp < e.maxHp) {
-      const w = e.r * 1.8, hpw = w * clamp(e.hp / e.maxHp, 0, 1);
-      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(e.x - w / 2, e.y - e.r - 8, w, 3);
-      ctx.fillStyle = e.invulnShield ? '#7fa8b8' : '#ff7a7a'; ctx.fillRect(e.x - w / 2, e.y - e.r - 8, hpw, 3);
+      const w = e.r * 1.8, hpw = w * clamp(e.hp / e.maxHp, 0, 1), y = e.y - e.r * 1.25 - 8;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(e.x - w / 2, y, w, 3);
+      ctx.fillStyle = e.invulnShield ? '#7fa8b8' : '#ff7a7a'; ctx.fillRect(e.x - w / 2, y, hpw, 3);
     }
   }
 }
 
+/* Mitosis Clones are daughter cells: the player's own species in miniature,
+ * ringed in the clone weapon's cyan so they read as allies, not enemies. */
 function drawClones(t) {
+  const A = anim('pc_' + game.character) || anim('pc_paramecium');
   for (const c of game.clones) {
-    if (!onScreen(c.x, c.y, 30)) continue;
+    if (!onScreen(c.x, c.y, 40)) continue;
+    if (c.animOff == null) c.animOff = nextAnimOffset();
+    const R = 11.5 + 1.2 * Math.sin(t * 6 + c.animOff * TAU), fr = animFrame(A, t, c.animOff), sc = R / A.body, ang = Math.atan2(c.y - game.player.y, c.x - game.player.x) + Math.PI / 2;
     ctx.save(); ctx.translate(c.x, c.y);
-    ctx.shadowColor = c.apex ? '#9fffe0' : '#2ff6ff'; ctx.shadowBlur = 16;
-    const R = 13 + 2 * Math.sin(t * 6);
-    const g = ctx.createRadialGradient(0, 0, 1, 0, 0, R);
-    g.addColorStop(0, 'rgba(200,255,255,0.95)'); g.addColorStop(1, 'rgba(47,246,255,0.1)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
-    ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(10,40,55,0.8)'; ctx.beginPath(); ctx.arc(0, 0, R * 0.4, 0, TAU); ctx.fill();
+    ctx.drawImage(bokehSprite(c.apex ? 'rgba(159,255,224,0.55)' : 'rgba(47,246,255,0.45)'), -R * 2.4, -R * 2.4, R * 4.8, R * 4.8);
+    ctx.rotate(ang); ctx.scale(sc, sc);
+    ctx.globalAlpha = 0.5; ctx.drawImage(silhouette(fr, c.apex ? '#9fffe0' : '#2ff6ff'), -fr.width / 2, -fr.height / 2);
+    ctx.globalAlpha = 0.9; ctx.drawImage(fr, -fr.width / 2, -fr.height / 2);
     ctx.restore();
   }
 }
@@ -5072,56 +4753,40 @@ function drawProjectiles() {
   const arr = game.projectiles;
   for (let i = 0; i < arr.length; i++) {
     const b = arr[i]; if (!onScreen(b.x, b.y, 30)) continue;
-    if (b.spr === SPR.dart && ART.dartSheet) {         // dart in its weapon's colour
-      const fw = ART.dartSheet.height, fi = dartVariant(b.color);
-      const s = (b.r * 2.6) / fw * ART_SCALE.dart;
-      ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot || 0); ctx.scale(s, s);
-      ctx.drawImage(ART.dartSheet, fi * fw, 0, fw, fw, -fw / 2, -fw / 2, fw, fw);
-      ctx.restore();
-    }
-    else if (b.spr) { ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot || 0); const s = (b.r * 2.6) / b.spr.width; ctx.scale(s, s); ctx.drawImage(b.spr, -b.spr.width / 2, -b.spr.height / 2); ctx.restore(); }
-    else { ctx.save(); ctx.shadowColor = b.color; ctx.shadowBlur = 12; ctx.fillStyle = b.color; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill(); ctx.restore(); }
+    const spr = b.spr === SPR.dart ? dartFor(b.color) : b.spr;   // darts take their weapon's colour
+    if (spr) { ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot || 0); const s = (b.r * 2.6) / spr.width; ctx.scale(s, s); ctx.drawImage(spr, -spr.width / 2, -spr.height / 2); ctx.restore(); }
+    else { ctx.save(); ctx.fillStyle = b.color; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.45, 0, TAU); ctx.fill(); ctx.restore(); }
   }
 }
 
 function drawPickups(t) {
   const arr = game.pickups;
   for (let i = 0; i < arr.length; i++) {
-    const pk = arr[i]; if (!onScreen(pk.x, pk.y, 30)) continue;
+    const pk = arr[i]; if (!onScreen(pk.x, pk.y, 40)) continue;
     const bob = Math.sin(pk.bob) * 2;
-    if (pk.kind === 'power') {                              // glowing capsule with the power glyph
-      const def = POWERS[pk.value] || POWERS.health, pulse = 1 + 0.08 * Math.sin(t * 4 + pk.bob);
-      ctx.save(); ctx.translate(pk.x, pk.y + bob); ctx.scale(pulse, pulse);
-      ctx.shadowColor = def.color; ctx.shadowBlur = 18;
-      ctx.fillStyle = 'rgba(8,20,28,0.92)'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
-      ctx.lineWidth = 2.5; ctx.strokeStyle = def.color; ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.stroke();
-      ctx.shadowBlur = 0;
-      const pArt = ART[POWER_ART[pk.value]];
-      if (pArt) { ctx.drawImage(pArt, -11, -11, 22, 22); }     // hand-drawn power glyph
-      else { ctx.font = '16px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#fff'; ctx.fillText(def.icon, 0, 1); }
-      ctx.restore(); continue;
+    if (pk.kind === 'power') {                              // membrane vesicle with the power's glyph
+      const spr = SPR['pw_' + pk.value] || SPR.pw_health, d = spr.drawSize * (1 + 0.06 * Math.sin(t * 4 + pk.bob));
+      ctx.drawImage(spr, pk.x - d / 2, pk.y + bob - d / 2, d, d); continue;
     }
-    if (pk.kind === 'radical') {                            // free radical — a jittery, spiky toxic mote
-      const pulse = 1 + 0.14 * Math.sin(t * 8 + pk.bob);
-      ctx.save(); ctx.translate(pk.x, pk.y + bob);
-      ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(0, 0, 1, 0, 0, pk.r * 2.3);
-      g.addColorStop(0, 'rgba(176,123,255,0.6)'); g.addColorStop(0.55, 'rgba(157,255,95,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, pk.r * 2.3 * pulse, 0, TAU); ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = '#c79bff'; ctx.lineWidth = 2;
-      for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + t * 2, o = pk.r * (1.1 + 0.25 * Math.sin(t * 9 + k));
-        ctx.beginPath(); ctx.moveTo(Math.cos(a) * pk.r * 0.4, Math.sin(a) * pk.r * 0.4); ctx.lineTo(Math.cos(a) * o, Math.sin(a) * o); ctx.stroke(); }
-      ctx.fillStyle = 'rgba(120,60,180,0.92)'; ctx.beginPath(); ctx.arc(0, 0, pk.r * 0.5, 0, TAU); ctx.fill();
-      ctx.restore(); continue;
+    if (pk.kind === 'radical') {                            // free radical — a jittery reactive-oxygen mote
+      const A = anim('radical'), fr = animFrame(A, t, (pk.bob / TAU) % 1), d = fr.width * (pk.r / A.body) * (1 + 0.1 * Math.sin(t * 8 + pk.bob));
+      ctx.drawImage(fr, pk.x - d / 2, pk.y + bob - d / 2, d, d); continue;
+    }
+    if (pk.kind === 'chest') {                              // a beacon so a chest is never missed, then the chest
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3 + pk.bob);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.35 + 0.25 * pulse;
+      ctx.drawImage(bokehSprite('rgba(255,209,102,0.5)'), pk.x - 46, pk.y - 40, 92, 92);
+      ctx.strokeStyle = 'rgba(255,214,120,' + (0.25 + 0.35 * (1 - pulse)) + ')'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(pk.x, pk.y + 14, 22 + 14 * pulse, (22 + 14 * pulse) * 0.4, 0, 0, TAU); ctx.stroke();
+      ctx.restore();
     }
     const spr = pk.kind === 'coin' ? SPR.coin : pk.kind === 'heal' ? SPR.biomassBig : pk.kind === 'chest' ? SPR.chest : pk.kind === 'nutrient' ? SPR.nutrient
       : (pk.kind === 'xp' && game.mode === 'swarm') ? SPR['gluc' + (pk.tier || 0)] : SPR['xp' + (pk.tier || 0)];
-    ctx.save(); ctx.translate(pk.x, pk.y + bob);
-    if (pk.kind === 'chest') { const s = 1 + 0.08 * Math.sin(t * 5); ctx.scale(s, s); }
-    else if (pk.kind === 'xp') { const s = clamp(0.85 + Math.log2(1 + pk.value) * 0.1, 0.85, 1.7); ctx.scale(s, s); }   // merged chunks grow
-    ctx.drawImage(spr, -spr.width / 2, -spr.height / 2); ctx.restore();
+    let d = spr.drawSize || spr.width;
+    if (pk.kind === 'chest') d *= 1 + 0.04 * Math.sin(t * 5);
+    else if (pk.kind === 'xp') d *= clamp(0.85 + Math.log2(1 + pk.value) * 0.1, 0.85, 1.7);   // merged chunks grow
+    ctx.drawImage(spr, pk.x - d / 2, pk.y + (pk.kind === 'chest' ? bob * 0.5 : bob) - d / 2, d, d);
   }
 }
 
@@ -5166,7 +4831,7 @@ function drawHazards(t) {
         // the artwork carries its own mottling and edge, so it draws alone
         const d = r * 2.3;
         ctx.globalAlpha = 0.26 + 0.28 * fade;
-        ctx.drawImage(tintedArt(ART.hazardPool, rim, 0.55), h.x - d / 2, h.y - d / 2, d, d);
+        ctx.drawImage(tintedArt(ART.hazardPool, rim, 0.8), h.x - d / 2, h.y - d / 2, d, d);
       } else {
         const grad = ctx.createRadialGradient(h.x, h.y, 1, h.x, h.y, r);
         grad.addColorStop(0, h.color); grad.addColorStop(0.7, h.color.replace(/[\d.]+\)$/, '0.10)')); grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -6739,125 +6404,1131 @@ window.addEventListener('error', (ev) => {
   } catch (e) { /* never let the reporter itself throw */ }
 });
 
-/* Optical illustration layer. Decorative randomness uses its own seed so
- * rendering never changes enemy spawns, loot rolls, or run balance. */
-const LAB_SPRITE_KEYS = ['virus','subvirus','bacterium','spore','amoeboid','macrophage'];
+/* ======================================================================== *
+ *  SECTION 9b — SPECIMEN ART  (v1.5 visual overhaul)                         *
+ *                                                                          *
+ *  One house style for everything in the dish: darkfield microscopy.        *
+ *  Subjects are translucent and lit from their edges — a luminous membrane  *
+ *  rim, an inner rim-light, a soft halo in their faction colour and a dark  *
+ *  keyline that lifts them off the culture. There is no directional key     *
+ *  light, so rotating a sprite to face its heading never breaks the light.  *
+ *                                                                          *
+ *  Every organism is drawn from its real morphology so it reads as what it  *
+ *  is: the phage has a capsid, tail sheath and jointed fibres; influenza is  *
+ *  an enveloped sphere bristling with HA/NA spikes; Toxoplasma is a crescent *
+ *  with an apical complex; a cancer cell blebs and carries an outsized,     *
+ *  multi-nucleolar nucleus; the tardigrade is an eight-legged animal, not a *
+ *  cell; Bdellovibrio is a prokaryote, so it has a nucleoid, not a nucleus. *
+ *                                                                          *
+ *  Each animated subject is pre-rendered ONCE into a seamless loop of       *
+ *  frames with every blur and glow baked in, so the per-frame cost is one   *
+ *  drawImage — cheaper on phones than the live shadowBlur it replaces.      *
+ *  Decorative randomness uses fixed private seeds (never the run's RNG).   *
+ * ======================================================================== */
+
+/* Faction palettes. deep = translucent cytoplasm, mid = inner rim light,
+ * rim = the membrane line, glow = halo, lite = bright organelle tone. */
+const PAL = {
+  phage:     { deep: 'rgba(14,48,26,0.86)', mid: '#4fdc7c', rim: '#c4ffd2', glow: 'rgba(61,255,106,0.60)', lite: '#eaffee' },
+  flu:       { deep: 'rgba(66,34,8,0.86)',  mid: '#ff9d3a', rim: '#ffdcae', glow: 'rgba(255,160,60,0.60)', lite: '#fff2df' },
+  rod:       { deep: 'rgba(8,36,62,0.84)',  mid: '#3fb2ff', rim: '#cdeeff', glow: 'rgba(47,159,255,0.58)', lite: '#e8f7ff' },
+  ecoli:     { deep: 'rgba(26,50,12,0.86)', mid: '#8fd14f', rim: '#e2ffbc', glow: 'rgba(182,255,90,0.52)', lite: '#f3ffe2' },
+  fungus:    { deep: 'rgba(64,40,10,0.90)', mid: '#e0a050', rim: '#ffe4b4', glow: 'rgba(255,184,77,0.50)', lite: '#fff4dc' },
+  chlorella: { deep: 'rgba(20,56,14,0.84)', mid: '#7ee04a', rim: '#dcffbc', glow: 'rgba(109,255,58,0.55)', lite: '#f0ffdd' },
+  amoeba:    { deep: 'rgba(38,18,64,0.80)', mid: '#b07bff', rim: '#e8d8ff', glow: 'rgba(176,123,255,0.52)', lite: '#f5eeff' },
+  toxo:      { deep: 'rgba(42,16,58,0.88)', mid: '#c98bff', rim: '#f2e0ff', glow: 'rgba(190,120,255,0.52)', lite: '#fbf2ff' },
+  cancer:    { deep: 'rgba(72,12,40,0.86)', mid: '#ff5fa2', rim: '#ffd4e6', glow: 'rgba(255,47,122,0.52)', lite: '#fff0f6' },
+  macro:     { deep: 'rgba(74,10,14,0.88)', mid: '#ff5a5a', rim: '#ffd6d6', glow: 'rgba(255,58,58,0.58)',  lite: '#fff1f1' },
+  // --- playable cell lines (identity colour = their glow, as before) ---
+  paramecium:   { deep: 'rgba(6,44,58,0.82)',   mid: '#2fd6ff', rim: '#cbf8ff', glow: 'rgba(47,246,255,0.62)', lite: '#e8fdff' },
+  euglena:      { deep: 'rgba(16,52,26,0.84)',  mid: '#ff5fa2', rim: '#ffd6e8', glow: 'rgba(255,95,162,0.60)', lite: '#fff1f7' },
+  bdellovibrio: { deep: 'rgba(34,18,64,0.84)',  mid: '#b07bff', rim: '#ecdfff', glow: 'rgba(176,123,255,0.62)', lite: '#f7f1ff' },
+  phagocyte:    { deep: 'rgba(30,46,60,0.80)',  mid: '#aac4d6', rim: '#f2f9ff', glow: 'rgba(190,215,235,0.58)', lite: '#ffffff' },
+  yeast:        { deep: 'rgba(64,46,8,0.84)',   mid: '#ffd166', rim: '#fff3cc', glow: 'rgba(255,209,102,0.58)', lite: '#fffaf0' },
+  volvox:       { deep: 'rgba(6,50,40,0.50)',   mid: '#3dffba', rim: '#d2fff1', glow: 'rgba(61,255,186,0.52)', lite: '#effff9' },
+  tardigrade:   { deep: 'rgba(72,44,16,0.88)',  mid: '#ffb066', rim: '#ffe8cc', glow: 'rgba(255,176,102,0.52)', lite: '#fff6ea' },
+  physarum:     { deep: 'rgba(78,72,4,0.84)',   mid: '#e6f53a', rim: '#fbffc8', glow: 'rgba(230,245,58,0.52)', lite: '#fffde6' },
+  radiolarian:  { deep: 'rgba(18,40,58,0.55)',  mid: '#9fd8f5', rim: '#f2fbff', glow: 'rgba(205,239,255,0.58)', lite: '#ffffff' },
+};
+
+/* Drawing live (the big title-screen specimen) skips shadowBlur halos: they are
+ * free once baked into a sprite but expensive redrawn at 20 fps on a phone. */
+let SPEC_LIVE = false;
+const _blur = (g, col, b) => { if (SPEC_LIVE) { g.shadowBlur = 0; return; } g.shadowColor = col; g.shadowBlur = b; };
+
+/* ---- path builders (each returns a function that traces the path) ---- */
+function polarPts(fn, n = 96) {
+  const pts = [];
+  for (let i = 0; i < n; i++) { const a = i / n * TAU, d = fn(a); pts.push([Math.cos(a) * d, Math.sin(a) * d]); }
+  return pts;
+}
+/* Closed curve through the midpoints of a point ring — soft organic outlines. */
+function smoothPath(pts) {
+  return g => {
+    const n = pts.length, mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    let m = mid(pts[n - 1], pts[0]); g.beginPath(); g.moveTo(m[0], m[1]);
+    for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; m = mid(p, q); g.quadraticCurveTo(p[0], p[1], m[0], m[1]); }
+    g.closePath();
+  };
+}
+function polyPath(pts) { return g => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); }; }
+function circlePath(r, x = 0, y = 0) { return g => { g.beginPath(); g.arc(x, y, r, 0, TAU); }; }
+function ellipsePath(rx, ry, x = 0, y = 0, rot = 0) { return g => { g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, TAU); }; }
+/* Rod (capsule) centred on the origin, long axis on x. */
+function capsulePath(hl, hw) {
+  hl = Math.max(hl, hw);
+  return g => { g.beginPath(); g.moveTo(-hl + hw, -hw); g.lineTo(hl - hw, -hw); g.arc(hl - hw, 0, hw, -Math.PI / 2, Math.PI / 2);
+    g.lineTo(-hl + hw, hw); g.arc(-hl + hw, 0, hw, Math.PI / 2, Math.PI * 1.5); g.closePath(); };
+}
+/* Tapered ribbon along a centre line: membrane extensions (filopodia, plasmodial
+ * veins). Returns a closed path; width eases from w0 at the root to w1 at the tip. */
+function ribbonPath(pts, w0, w1) {
+  const n = pts.length, L = [], Rr = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[Math.max(0, i - 1)], q = pts[Math.min(n - 1, i + 1)];
+    let dx = q[0] - p[0], dy = q[1] - p[1]; const m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
+    const w = (w0 + (w1 - w0) * Math.pow(i / (n - 1), 0.8)) / 2;
+    L.push([pts[i][0] - dy * w, pts[i][1] + dx * w]); Rr.push([pts[i][0] + dy * w, pts[i][1] - dx * w]);
+  }
+  const tip = pts[n - 1];
+  return g => { g.beginPath(); L.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+    g.arc(tip[0], tip[1], w1 / 2, Math.atan2(L[n - 1][1] - tip[1], L[n - 1][0] - tip[0]), Math.atan2(Rr[n - 1][1] - tip[1], Rr[n - 1][0] - tip[0]), true);
+    for (let i = n - 1; i >= 0; i--) g.lineTo(Rr[i][0], Rr[i][1]); g.closePath(); };
+}
+/* Extensions that grow out of a body already drawn: keyline + membrane edge only
+ * outside the body (so the root reads as continuous membrane), cytoplasm fill. */
+function drawExtensions(g, bodyPath, paths, P, r, fill, edge) {
+  const outside = () => { bodyPath(g); g.rect(-r * 4, -r * 4, r * 8, r * 8); g.clip('evenodd'); };
+  g.save(); g.lineJoin = 'round'; outside(); _blur(g, P.glow, r * 0.3); g.strokeStyle = 'rgba(2,8,10,0.55)'; g.lineWidth = Math.max(1.5, r * 0.07);
+  for (const pa of paths) { pa(g); g.stroke(); }
+  g.restore();
+  g.save(); g.fillStyle = fill; for (const pa of paths) { pa(g); g.fill(); } g.restore();
+  g.save(); outside(); g.strokeStyle = P.rim; g.lineWidth = Math.max(1, r * (edge || 0.03)); for (const pa of paths) { pa(g); g.stroke(); } g.restore();
+}
+/* A point on a capsule's outline and its outward normal, u ∈ [0,1). */
+function capsuleAt(hl, hw, u) {
+  const Ls = 2 * (hl - hw), C = Math.PI * hw, T = 2 * Ls + 2 * C; let d = (((u % 1) + 1) % 1) * T;
+  if (d < Ls) return [-hl + hw + d, -hw, 0, -1]; d -= Ls;
+  if (d < C) { const t = -Math.PI / 2 + d / hw; return [hl - hw + Math.cos(t) * hw, Math.sin(t) * hw, Math.cos(t), Math.sin(t)]; } d -= C;
+  if (d < Ls) return [hl - hw - d, hw, 0, 1]; d -= Ls;
+  const t = Math.PI / 2 + d / hw; return [-hl + hw + Math.cos(t) * hw, Math.sin(t) * hw, Math.cos(t), Math.sin(t)];
+}
+/* A bent spindle along x: centreline y = -bend·(1-s²), half-width w(s), s ∈ [-1,1]
+ * (-1 = rear, +1 = front). Used for Toxoplasma, Bdellovibrio and Euglena. */
+function spindlePts(len, bend, wfn, n = 40) {
+  const top = [], bot = [];
+  for (let i = 0; i <= n; i++) {
+    const s = -1 + 2 * i / n, x = s * len, y = -bend * (1 - s * s);
+    const slope = (2 * bend * s) / len, L = Math.hypot(1, slope), nx = -slope / L, ny = 1 / L, w = wfn(s);
+    top.push([x - nx * w, y - ny * w]); bot.push([x + nx * w, y + ny * w]);
+  }
+  return top.concat(bot.reverse());
+}
+const spindleAt = (len, bend, s) => [s * len, -bend * (1 - s * s)];
+
+/* ---- the house membrane ------------------------------------------------ */
+function specimenBody(g, path, pal, r, o = {}) {
+  g.save(); g.lineJoin = 'round';
+  // halo + dark keyline: separates the subject from whatever is behind it
+  _blur(g, pal.glow, r * (o.halo == null ? 0.55 : o.halo));
+  path(g); g.strokeStyle = 'rgba(2,8,10,0.55)'; g.lineWidth = Math.max(2, r * 0.15); g.stroke();
+  g.shadowBlur = 0;
+  // translucent cytoplasm
+  path(g); g.fillStyle = o.fill || pal.deep; g.fill();
+  // inner rim-light: darkfield optics scatter the most light at the edges
+  g.save(); path(g); g.clip(); g.strokeStyle = pal.mid;
+  const gain = o.rimGain || 1;
+  for (const [w, al] of [[0.95, 0.07], [0.6, 0.1], [0.34, 0.16], [0.17, 0.28]]) { g.globalAlpha = al * gain; g.lineWidth = r * w; path(g); g.stroke(); }
+  g.restore();
+  // crisp membrane line
+  g.strokeStyle = pal.rim; g.lineWidth = Math.max(1, r * (o.edge || 0.055)); path(g); g.stroke();
+  g.restore();
+}
+function glowDot(g, x, y, r, col, a = 1) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalAlpha = a; g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.globalAlpha = 1;
+}
+function blobFill(g, path, fill, edge, lw, a = 1) {
+  g.globalAlpha = a; path(g); g.fillStyle = fill; g.fill();
+  if (edge) { g.strokeStyle = edge; g.lineWidth = lw; g.stroke(); }
+  g.globalAlpha = 1;
+}
+function strand(g, pts, col, lw, a = 1) {
+  g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); g.globalAlpha = 1;
+}
+/* Helical filament with a travelling wave, pinned at its root. The brightness
+ * ripple along it reads as a corkscrew turning in depth. */
+function flagellum(g, x0, y0, dir, len, amp, waves, ph, col, lw, alpha = 1) {
+  const n = 44, cx = Math.cos(dir), cy = Math.sin(dir), nx = -cy, ny = cx;
+  g.strokeStyle = col; g.lineCap = 'round';
+  let px = x0, py = y0;
+  for (let i = 1; i <= n; i++) {
+    const s = i / n, env = Math.min(1, s * 2.6), k = s * waves * TAU - ph;
+    const off = Math.sin(k) * amp * env, x = x0 + cx * len * s + nx * off, y = y0 + cy * len * s + ny * off;
+    g.lineWidth = Math.max(0.6, lw * (1 - s * 0.55));
+    g.globalAlpha = alpha * (0.5 + 0.5 * (0.5 + 0.5 * Math.cos(k)));
+    g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); px = x; py = y;
+  }
+  g.globalAlpha = 1;
+}
+/* Scatter `n` granules from a fixed seed so every frame agrees on where they are. */
+function granules(g, n, seed, at, col, rmin, rmax, drift = 0, a = 0) {
+  const R = makeRNG(seed); g.fillStyle = col;
+  for (let i = 0; i < n; i++) {
+    let [x, y] = at(R); const s = rmin + R() * (rmax - rmin), al = 0.3 + R() * 0.6, da = R() * TAU;
+    if (drift) { const d = drift * Math.sin(a + i * 1.7); x += Math.cos(da) * d; y += Math.sin(da) * d; }
+    g.globalAlpha = al; g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
+  }
+  g.globalAlpha = 1;
+}
+const inDisc = (rx, ry = rx, cx = 0, cy = 0) => R => { const t = R() * TAU, d = Math.sqrt(R()); return [cx + Math.cos(t) * d * rx, cy + Math.sin(t) * d * ry]; };
+/* A tangle of DNA (prokaryote nucleoid / viral genome). */
+function nucleoid(g, seed, rx, ry, col, lw, a = 0) {
+  const R = makeRNG(seed), pts = []; let ang = R() * TAU;
+  for (let i = 0; i < 26; i++) { ang += (R() - 0.5) * 2.2; const d = 0.55 + 0.45 * R();
+    pts.push([Math.cos(ang + a * 0.08) * rx * d, Math.sin(ang + a * 0.08) * ry * d]); }
+  g.save(); g.globalAlpha = 0.75; g.strokeStyle = col; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round';
+  smoothPath(pts)(g); g.stroke(); g.restore();
+}
+/* Project a planar point onto a sphere of radius R (foreshortened toward the
+ * limb) — gives surface patterns a convincing roll. */
+function sphereMap(x, y, R) {
+  const d = Math.hypot(x, y); if (d < 1e-6) return [x, y, 1];
+  const k = Math.min(d / R, 1) * Math.PI / 2, s = Math.sin(k) * R / d;
+  return [x * s, y * s, Math.cos(k)];
+}
+
+/* ======================================================================== *
+ *  ENEMIES                                                                  *
+ * ======================================================================== */
+/* Lysogenic virus = a tailed bacteriophage (T4-like): prolate icosahedral head
+ * packed with DNA, collar, contractile tail sheath, baseplate, six jointed tail
+ * fibres. Faces +x; the fibres pace as it crawls. */
+function drawPhage(g, R, a) {
+  const P = PAL.phage; g.translate(R * 0.12, 0);
+  g.save(); _blur(g, P.glow, R * 0.35);
+  for (let i = 0; i < 6; i++) {
+    const side = i < 3 ? -1 : 1, k = i % 3;
+    const step = Math.sin(a + k * 2.1 + (side > 0 ? Math.PI : 0)) * 0.13 * R;
+    const bx = -R * 1.0, by = side * R * 0.1;
+    const kx = -R * (0.66 + k * 0.17) + step * 0.4, ky = side * R * (0.58 + k * 0.1);
+    const fx = -R * (1.12 + k * 0.13) + step, fy = side * R * (0.98 + k * 0.05);
+    strand(g, [[bx, by], [kx, ky], [fx, fy]], P.mid, R * 0.1, 1);
+    glowDot(g, fx, fy, R * 0.13, P.rim, 1);
+  }
+  g.restore();
+  const squeeze = 1 - 0.06 * (0.5 + 0.5 * Math.sin(a * 2));          // sheath contracting
+  // baseplate, tail sheath (helical ridges), collar
+  g.save(); g.translate(-R * 1.0, 0); g.rotate(Math.PI / 2);
+  specimenBody(g, capsulePath(R * 0.24, R * 0.07), P, R * 0.4, { halo: 0.4 }); g.restore();
+  const t0 = -R * 0.98, t1 = -R * 0.16, tw = R * 0.13 * (2 - squeeze);
+  specimenBody(g, polyPath([[t0, -tw], [t1, -tw], [t1, tw], [t0, tw]]), P, R * 0.45, { halo: 0.3 });
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.45; g.lineWidth = R * 0.03;
+  for (let i = 0; i < 6; i++) { const x = t0 + (i + 0.5) * (t1 - t0) / 6; g.beginPath(); g.moveTo(x - tw * 0.5, -tw); g.lineTo(x + tw * 0.5, tw); g.stroke(); }
+  g.restore();
+  specimenBody(g, ellipsePath(R * 0.08, R * 0.24, -R * 0.14, 0), P, R * 0.4, { halo: 0.3 });
+  // head: elongated icosahedron with facet edges
+  const hx = R * 0.44, hl = R * 0.66, hw = R * 0.52;
+  const head = [[hx + hl, 0], [hx + hl * 0.48, -hw], [hx - hl * 0.48, -hw], [hx - hl, 0], [hx - hl * 0.48, hw], [hx + hl * 0.48, hw]];
+  specimenBody(g, polyPath(head), P, R * 0.7, { halo: 0.6 });
+  g.save(); g.globalAlpha = 0.35; g.strokeStyle = P.rim; g.lineWidth = R * 0.025;
+  for (const [x, y] of head) { g.beginPath(); g.moveTo(hx, 0); g.lineTo(x, y); g.stroke(); }
+  g.restore();
+  // coiled genome glowing through the capsid
+  g.save(); g.strokeStyle = P.lite; g.globalAlpha = 0.7; g.lineWidth = R * 0.04; g.beginPath();
+  for (let i = 0; i <= 40; i++) { const t = i / 40, ang = t * 9 + a, rr = hw * 0.62 * t;
+    const x = hx + Math.cos(ang) * rr * 1.15, y = Math.sin(ang) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.stroke(); g.restore();
+  glowDot(g, hx, 0, hw * 0.55, P.lite, 0.35);
+}
+/* Influenza virion: an enveloped sphere studded with haemagglutinin (rod-like
+ * trimers) and neuraminidase (box-headed tetramers), eight RNP genome segments
+ * inside. The spike coat turns slowly. */
+function drawFlu(g, R, a) {
+  const P = PAL.flu, N = 24, rot = a / N * 2;      // two spikes per loop → seamless (HA/NA alternate)
+  g.save(); _blur(g, P.glow, R * 0.3);
+  for (let i = 0; i < N; i++) {
+    const t = i / N * TAU + rot, c = Math.cos(t), s = Math.sin(t), ha = i % 2 === 0;
+    const L = R * (ha ? 1.38 : 1.3) + Math.sin(a * 2 + i * 1.3) * R * 0.025;
+    strand(g, [[c * R * 0.9, s * R * 0.9], [c * L, s * L]], P.mid, R * 0.07);
+    g.save(); g.translate(c * L, s * L); g.rotate(t);
+    g.fillStyle = ha ? P.rim : P.lite;
+    if (ha) { g.beginPath(); g.ellipse(0, 0, R * 0.12, R * 0.075, 0, 0, TAU); g.fill(); }
+    else { g.fillRect(-R * 0.07, -R * 0.08, R * 0.14, R * 0.16); }
+    g.restore();
+  }
+  g.restore();
+  specimenBody(g, circlePath(R), P, R, { halo: 0.45 });
+  g.save(); g.globalAlpha = 0.45; g.strokeStyle = P.rim; g.lineWidth = R * 0.035; circlePath(R * 0.84)(g); g.stroke(); g.restore();   // lipid bilayer
+  for (let k = 0; k < 8; k++) {                       // segmented RNA genome
+    const t = k / 8 * TAU + 0.4, d = R * (k % 2 ? 0.28 : 0.48), x = Math.cos(t) * d, y = Math.sin(t) * d;
+    g.save(); g.translate(x, y); g.rotate(t + 1.2 + Math.sin(a + k) * 0.15);
+    strand(g, Array.from({ length: 9 }, (_, j) => [(j - 4) * R * 0.045, Math.sin(j * 1.6) * R * 0.045]), P.lite, R * 0.05, 0.8);
+    g.restore();
+  }
+}
+/* Flagellated bacterium: a bacillus with a polar tuft of corkscrew flagella. */
+function drawRod(g, R, a) {
+  const P = PAL.rod, hl = R * 1.08, hw = R * 0.5;
+  g.save(); _blur(g, P.glow, R * 0.25);
+  for (let k = -1; k <= 1; k++) flagellum(g, -hl + R * 0.08, k * R * 0.16, Math.PI + k * 0.2, R * 1.7, R * 0.17, 2.2, a + k * 0.9, P.mid, R * 0.08);
+  g.restore();
+  specimenBody(g, capsulePath(hl, hw), P, R * 0.8);
+  g.save(); g.globalAlpha = 0.35; g.strokeStyle = P.rim; g.lineWidth = R * 0.03; capsulePath(hl - R * 0.09, hw - R * 0.09)(g); g.stroke(); g.restore();
+  nucleoid(g, 77, hl * 0.5, hw * 0.42, P.lite, R * 0.045, a);
+  granules(g, 26, 41, R => [(R() * 2 - 1) * hl * 0.78, (R() * 2 - 1) * hw * 0.62], P.lite, R * 0.025, R * 0.045, R * 0.02, a);
+  glowDot(g, hl - hw * 0.6, 0, hw * 0.7, P.lite, 0.18);
+}
+/* E. coli: a plump rod with peritrichous flagella (all round the body), short
+ * fimbriae and a couple of plasmid rings beside the nucleoid. */
+function drawEcoli(g, R, a) {
+  const P = PAL.ecoli, hl = R * 0.98, hw = R * 0.58;
+  g.save(); _blur(g, P.glow, R * 0.2);
+  const roots = [0.06, 0.16, 0.28, 0.44, 0.56, 0.68, 0.84, 0.94];
+  roots.forEach((u, i) => {
+    const [x, y, nx, ny] = capsuleAt(hl, hw, u);
+    const dir = Math.atan2(ny * 0.55, -1);             // swept back along the body
+    flagellum(g, x, y, dir, R * 1.55, R * 0.13, 2.0, a + i * 0.8, P.mid, R * 0.06, 0.85);
+  });
+  g.restore();
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.45; g.lineWidth = R * 0.02;
+  for (let i = 0; i < 46; i++) { const [x, y, nx, ny] = capsuleAt(hl, hw, i / 46);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + nx * R * 0.17, y + ny * R * 0.17); g.stroke(); }
+  g.restore();
+  specimenBody(g, capsulePath(hl, hw), P, R * 0.8);
+  nucleoid(g, 19, hl * 0.45, hw * 0.4, P.lite, R * 0.045, a);
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.7; g.lineWidth = R * 0.035;
+  circlePath(R * 0.1, hl * 0.55, -hw * 0.38)(g); g.stroke(); circlePath(R * 0.075, -hl * 0.6, hw * 0.35)(g); g.stroke(); g.restore();
+  granules(g, 24, 23, R => [(R() * 2 - 1) * hl * 0.75, (R() * 2 - 1) * hw * 0.62], P.lite, R * 0.025, R * 0.045, R * 0.02, a);
+}
+/* Toxic fungal spore: a thick-walled, warty spore with a reticulate (honeycomb)
+ * surface that rolls slowly, golden lipid reserves and a violet toxin core —
+ * the same violet as the control-inverting globs it lobs. */
+function drawSpore(g, R, a) {
+  const P = PAL.fungus, br = 1 + 0.025 * Math.sin(a); g.scale(br, br);
+  const warts = polarPts(t => R * (1 + 0.055 * Math.pow(Math.max(0, Math.cos(t * 13)), 3)), 156);
+  specimenBody(g, smoothPath(warts), P, R, { halo: 0.45, edge: 0.05 });
+  g.save(); circlePath(R * 0.9)(g); g.clip();
+  const s = R * 0.19, rowH = s * Math.sqrt(3) / 2, shift = (a / TAU) * s * 3;   // one cell period per loop
+  g.strokeStyle = P.rim; g.lineWidth = R * 0.022;
+  for (let row = -7; row <= 7; row++) for (let col = -8; col <= 9; col++) {
+    const cx = col * s * 1.5 + shift - s * 6, cy = row * rowH * 2 + (col % 2 ? rowH : 0);
+    const ring = []; let z = 0;
+    for (let v = 0; v < 6; v++) { const t = v / 6 * TAU, p = sphereMap(cx + Math.cos(t) * s * 0.92, cy + Math.sin(t) * s * 0.92, R * 0.9); ring.push(p); z += p[2]; }
+    z /= 6; if (Math.hypot(cx, cy) > R * 0.9) continue;
+    g.globalAlpha = 0.08 + 0.3 * z; polyPath(ring)(g); g.stroke();
+  }
+  g.restore();
+  g.save(); g.globalAlpha = 0.55; g.strokeStyle = P.rim; g.lineWidth = R * 0.06; circlePath(R * 0.9)(g); g.stroke();
+  g.globalAlpha = 0.3; g.lineWidth = R * 0.03; circlePath(R * 0.8)(g); g.stroke(); g.restore();
+  for (const [x, y, r] of [[-0.3, -0.25, 0.14], [0.32, -0.12, 0.11], [0.05, 0.38, 0.13], [-0.36, 0.22, 0.09], [0.28, 0.3, 0.08]])
+    glowDot(g, x * R, y * R, r * R * 1.6, 'rgba(255,214,120,0.9)', 0.75);
+  const pulse = 0.5 + 0.5 * Math.sin(a);
+  glowDot(g, 0, 0, R * (0.36 + 0.06 * pulse), 'rgba(196,140,255,0.95)', 0.45 + 0.35 * pulse);
+  glowDot(g, 0, 0, R * 0.12, '#f3e6ff', 0.8);
+}
+/* Chlorella: a small green alga with one cup-shaped chloroplast, a pyrenoid
+ * and the nucleus sitting in the cup's mouth. */
+function drawChlorella(g, R, a) {
+  const P = PAL.chlorella, sq = 1 + 0.035 * Math.sin(a); g.scale(sq, 1 / sq);
+  specimenBody(g, circlePath(R), P, R, { halo: 0.75 });
+  g.save(); g.rotate(2.5 + 0.08 * Math.sin(a));
+  const cup = g2 => { g2.beginPath(); g2.arc(0, 0, R * 0.82, 0.55, TAU - 0.55); g2.arc(0, 0, R * 0.44, TAU - 0.75, 0.75, true); g2.closePath(); };
+  blobFill(g, cup, 'rgba(84,196,58,0.6)', 'rgba(220,255,190,0.55)', R * 0.03);
+  g.strokeStyle = 'rgba(200,255,170,0.35)'; g.lineWidth = R * 0.03;
+  for (const rr of [0.55, 0.64, 0.73]) { g.beginPath(); g.arc(0, 0, R * rr, 0.75, TAU - 0.75); g.stroke(); }
+  glowDot(g, -R * 0.63, 0, R * 0.26, '#f2ffd8', 0.9);
+  g.strokeStyle = 'rgba(240,255,220,0.7)'; g.lineWidth = R * 0.04; circlePath(R * 0.15, -R * 0.63, 0)(g); g.stroke();
+  blobFill(g, circlePath(R * 0.2, R * 0.12, 0), 'rgba(220,255,200,0.25)', P.rim, R * 0.035);
+  g.restore();
+}
+/* Toxoplasma tachyzoite: a crescent with an apical complex — conoid at the tip,
+ * club-shaped rhoptries and micronemes behind it, the nucleus toward the rear,
+ * and a double pellicle (the inner membrane complex) that makes it tough. */
+function drawToxo(g, R, a) {
+  const P = PAL.toxo, len = R * 1.32, bend = R * (0.34 + 0.07 * Math.sin(a));
+  const w = s => R * 0.46 * Math.sqrt(Math.max(0, 1 - Math.pow((s + 0.12) / 1.12, 2))) + R * 0.02;
+  specimenBody(g, smoothPath(spindlePts(len, bend, w)), P, R * 0.75, { halo: 0.5, edge: 0.075 });
+  g.save(); g.globalAlpha = 0.5; g.strokeStyle = P.rim; g.lineWidth = R * 0.03;
+  smoothPath(spindlePts(len, bend, s => w(s) * 0.8))(g); g.stroke(); g.restore();
+  const C = s => spindleAt(len, bend, s);
+  const [nx, ny] = C(-0.38);
+  blobFill(g, ellipsePath(R * 0.3, R * 0.22, nx, ny, 0.1), 'rgba(250,225,255,0.22)', P.rim, R * 0.035);
+  glowDot(g, nx + R * 0.06, ny - R * 0.03, R * 0.1, P.lite, 0.85);
+  granules(g, 14, 5, Rr => { const s = -0.8 + Rr() * 1.5, [x, y] = C(s); return [x, y + (Rr() - 0.5) * w(s) * 1.2]; }, P.lite, R * 0.025, R * 0.045, R * 0.02, a);
+  const [ax, ay] = C(0.05); g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.6; g.lineWidth = R * 0.02;
+  for (const k of [0.07, 0.1, 0.13]) { g.beginPath(); g.ellipse(ax, ay, R * k * 1.3, R * k, 0, 0, TAU); g.stroke(); } g.restore();
+  const tip = 0.94 + 0.03 * Math.sin(a), [tx, ty] = C(tip);
+  for (let k = -2; k <= 2; k++) {
+    const [ex, ey] = C(0.48 + Math.abs(k) * 0.04);
+    strand(g, [[tx - R * 0.06, ty], [ex, ey + k * R * 0.07]], P.lite, R * 0.04, 0.6);
+    glowDot(g, ex, ey + k * R * 0.07, R * 0.08, P.lite, 0.7);
+  }
+  g.save(); g.strokeStyle = P.lite; g.globalAlpha = 0.55; g.lineWidth = R * 0.025;
+  for (let k = 0; k < 7; k++) { const [mx, my] = C(0.55 + k * 0.045); g.beginPath(); g.moveTo(mx, my - w(0.6) * 0.5 + k % 2 * R * 0.1); g.lineTo(mx + R * 0.05, my - w(0.6) * 0.3 + k % 2 * R * 0.1); g.stroke(); }
+  g.restore();
+  glowDot(g, tx, ty, R * 0.14, P.lite, 0.9);
+  g.save(); g.strokeStyle = P.lite; g.lineWidth = R * 0.03; g.beginPath(); g.arc(tx, ty, R * 0.06, 0, TAU); g.stroke(); g.restore();
+}
+/* Amoeboid: an amoeba crawling on blunt pseudopods that extend and retract.
+ * Clear ectoplasm rim, granular endoplasm streaming toward the advancing pod,
+ * nucleus, a contractile vacuole that fills and empties, food vacuoles. */
+const AMOEBA_PODS = [[0, 1.0, 0], [0.95, 0.72, 2.2], [-1.05, 0.78, 4.1], [2.3, 0.55, 1.2], [-2.45, 0.52, 3.3]];
+function amoebaOutline(R, a) {
+  return polarPts(t => {
+    let d = R * 0.74;
+    for (const [pa, st, po] of AMOEBA_PODS) { const ext = 0.5 + 0.5 * Math.sin(a + po), dd = angDiff(t, pa); d += R * 0.55 * st * ext * Math.exp(-(dd * dd) / 0.11); }
+    return d + R * 0.022 * Math.sin(t * 9 + a);
+  }, 120);
+}
+function drawAmoeba(g, R, a, ph) {
+  const P = PAL.amoeba;
+  specimenBody(g, smoothPath(amoebaOutline(R, a)), P, R, { halo: 0.38 });
+  granules(g, 70, 9, inDisc(R * 0.55, R * 0.5, R * 0.05, 0), P.lite, R * 0.012, R * 0.028, R * 0.06, a);
+  for (const [x, y, r, inc] of [[0.25, 0.32, 0.13, 'rgba(120,230,90,0.85)'], [-0.42, -0.1, 0.1, 'rgba(95,200,255,0.8)'], [0.4, -0.3, 0.09, 'rgba(120,230,90,0.8)']]) {
+    blobFill(g, circlePath(r * R, x * R, y * R), 'rgba(255,255,255,0.05)', 'rgba(232,216,255,0.55)', R * 0.018);
+    glowDot(g, x * R, y * R, r * R * 0.6, inc, 0.8);
+  }
+  blobFill(g, circlePath(R * 0.22, -R * 0.12, R * 0.04), 'rgba(235,215,255,0.22)', P.rim, R * 0.03);
+  glowDot(g, -R * 0.12, R * 0.04, R * 0.1, P.lite, 0.8);
+  const cv = Math.pow(ph, 1.6), cr = R * 0.22 * cv;           // contractile vacuole: fills… then empties
+  if (cr > 1) { blobFill(g, circlePath(cr, -R * 0.55, -R * 0.28), 'rgba(255,255,255,0.08)', 'rgba(240,230,255,0.7)', R * 0.02, 1 - 0.6 * Math.pow(ph, 6)); }
+}
+/* Rogue cancer cell: blebbing membrane (pulsing bubbles), dense microvilli, an
+ * outsized lobulated nucleus with coarse chromatin and prominent nucleoli, and
+ * an abnormal mitotic figure — division it should never be doing. */
+function drawCancer(g, R, a) {
+  const P = PAL.cancer, nb = 10;
+  for (let i = 0; i < nb; i++) {
+    const t = i / nb * TAU + 0.35 * Math.sin(i * 3.1), sz = R * (0.1 + 0.11 * (0.5 + 0.5 * Math.sin(a + i * 1.9)));
+    const d = R * (0.86 + 0.04 * Math.sin(i * 2.3));
+    specimenBody(g, circlePath(sz, Math.cos(t) * (d + sz * 0.45), Math.sin(t) * (d + sz * 0.45)), P, sz * 1.6, { halo: 0.35 });
+  }
+  const outline = polarPts(t => R * (0.9 + 0.05 * Math.sin(3 * t + 1) + 0.03 * Math.sin(5 * t - 0.6)), 110);
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.4; g.lineWidth = R * 0.012;
+  outline.forEach(([x, y], i) => { if (i % 2) return; const d = Math.hypot(x, y); g.beginPath(); g.moveTo(x, y); g.lineTo(x + x / d * R * 0.07, y + y / d * R * 0.07); g.stroke(); });
+  g.restore();
+  specimenBody(g, smoothPath(outline), P, R, { halo: 0.4 });
+  granules(g, 50, 61, inDisc(R * 0.78), P.lite, R * 0.01, R * 0.022, R * 0.02, a);
+  const nuc = polarPts(t => R * 0.5 * (1 + 0.12 * Math.sin(4 * t + 0.5 + 0.1 * Math.sin(a)) + 0.06 * Math.sin(7 * t)), 80).map(([x, y]) => [x - R * 0.06, y + R * 0.04]);
+  blobFill(g, smoothPath(nuc), 'rgba(255,185,220,0.2)', P.rim, R * 0.03);
+  granules(g, 40, 88, inDisc(R * 0.42, R * 0.42, -R * 0.06, R * 0.04), 'rgba(255,220,238,0.9)', R * 0.015, R * 0.035);
+  for (const [x, y] of [[-0.2, -0.1], [0.12, 0.16], [-0.05, 0.28]]) { glowDot(g, x * R, y * R, R * 0.12, '#ffd6ea', 0.95); blobFill(g, circlePath(R * 0.04, x * R, y * R), 'rgba(90,10,45,0.85)'); }
+  g.save(); g.translate(R * 0.5, -R * 0.42); g.rotate(a * 0.05); g.strokeStyle = P.lite; g.lineWidth = R * 0.035; g.lineCap = 'round';
+  for (let k = 0; k < 5; k++) { const t = k * 1.25, x = Math.cos(t) * R * 0.08, y = Math.sin(t) * R * 0.08;
+    g.save(); g.translate(x, y); g.rotate(t); g.beginPath(); g.moveTo(-R * 0.04, -R * 0.04); g.lineTo(R * 0.04, R * 0.04); g.moveTo(R * 0.04, -R * 0.04); g.lineTo(-R * 0.04, R * 0.04); g.stroke(); g.restore(); }
+  g.restore();
+}
+/* Macrophage Sentinel: a big phagocyte with a ruffled lamellipodial edge, long
+ * filopodia that reach out and retract, a horseshoe nucleus, glowing lysosome
+ * granules, a Golgi stack and two phagosomes digesting engulfed bacteria. */
+function drawMacrophage(g, R, a) {
+  const P = PAL.macro;
+  const outline = polarPts(t => R * (0.9 + 0.035 * Math.sin(t * 11 + a) + 0.02 * Math.sin(t * 23 - a * 2) + 0.03 * Math.sin(t * 3)), 160);
+  const body = smoothPath(outline);
+  specimenBody(g, body, P, R, { halo: 0.45, edge: 0.03 });
+  // filopodia: long, supple membrane feelers that sweep and retract — not spines
+  const feelers = [], tips = [];
+  for (let i = 0; i < 7; i++) {
+    const t = i / 7 * TAU + 0.3, ext = 0.5 + 0.5 * Math.sin(a + i * 2.3), L = R * (0.3 + 0.55 * ext), base = R * 0.84;
+    const c = Math.cos(t), s = Math.sin(t), nx = -s, ny = c, bend = Math.sin(a * 2 + i * 1.7) * R * 0.2;
+    const pts = [];
+    for (let k = 0; k <= 10; k++) { const u = k / 10, off = bend * Math.sin(u * Math.PI * 0.85) * u;
+      pts.push([c * (base + L * u) + nx * off, s * (base + L * u) + ny * off]); }
+    feelers.push(ribbonPath(pts, R * 0.15, R * 0.022)); tips.push(pts[10]);
+  }
+  drawExtensions(g, body, feelers, P, R, 'rgba(120,24,28,0.94)', 0.026);
+  for (const [x, y] of tips) glowDot(g, x, y, R * 0.045, P.rim, 0.85);
+  g.save(); smoothPath(outline)(g); g.clip(); g.globalAlpha = 0.12; g.strokeStyle = P.lite; g.lineWidth = R * 0.18; smoothPath(outline)(g); g.stroke(); g.restore();
+  g.save(); g.translate(-R * 0.08, R * 0.02); g.rotate(-0.4);
+  const kidney = g2 => { g2.beginPath(); g2.arc(0, 0, R * 0.36, 0.75, TAU - 0.75); g2.arc(R * 0.06, 0, R * 0.17, TAU - 1.0, 1.0, true); g2.closePath(); };
+  blobFill(g, kidney, 'rgba(255,190,190,0.2)', P.rim, R * 0.022);
+  granules(g, 30, 12, inDisc(R * 0.3), 'rgba(255,220,220,0.8)', R * 0.01, R * 0.022);
+  g.strokeStyle = 'rgba(255,200,200,0.4)'; g.lineWidth = R * 0.02;
+  for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(R * 0.38, 0, R * (0.1 + k * 0.035), 2.4, 3.9); g.stroke(); }
+  g.restore();
+  granules(g, 34, 33, inDisc(R * 0.78), '#ff8a6a', R * 0.016, R * 0.032, R * 0.02, a);
+  for (const [x, y, k] of [[0.42, -0.35, 0], [-0.5, 0.36, 1]]) {
+    const dig = 0.5 + 0.5 * Math.sin(a + k * 2);
+    blobFill(g, circlePath(R * 0.17, x * R, y * R), 'rgba(255,120,120,0.08)', 'rgba(255,214,214,0.55)', R * 0.015);
+    g.save(); g.translate(x * R, y * R); g.rotate(0.6 + k);
+    blobFill(g, capsulePath(R * 0.11, R * 0.045), 'rgba(95,180,255,' + (0.35 + 0.4 * dig) + ')', 'rgba(200,235,255,0.6)', R * 0.012);
+    g.restore();
+  }
+}
+
+/* ======================================================================== *
+ *  PLAYABLE CELL LINES                                                      *
+ * ======================================================================== */
+/* Paramecium caudatum: slipper-shaped (blunt front, tapered rear), coated in
+ * cilia beating in a metachronal wave, oral groove leading to the cytostome,
+ * a macronucleus + micronucleus, two star-shaped contractile vacuoles pulsing
+ * alternately, food vacuoles circulating, trichocysts beneath the pellicle. */
+function parameciumPts(R) {
+  return polarPts(t => 1, 120).map(([c, s]) => {
+    const rear = Math.pow(Math.max(0, -c), 1.6);
+    let x = R * 1.45 * c, y = R * 0.62 * s * (1 - 0.32 * rear);
+    if (s > 0) y -= R * 0.13 * Math.exp(-Math.pow(c - 0.22, 2) / 0.05) * s;   // oral groove
+    return [x, y];
+  });
+}
+function drawParamecium(g, R, a) {
+  const P = PAL.paramecium, pts = parameciumPts(R), n = pts.length;
+  g.save(); _blur(g, P.glow, R * 0.2); g.strokeStyle = P.rim; g.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = pts[(i + n - 1) % n], [x, y] = pts[i], [x1, y1] = pts[(i + 1) % n];
+    let nx = y1 - y0, ny = -(x1 - x0); const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L;
+    const beat = Math.sin(a * 2 - i * 0.42), tx = -ny, ty = nx, len = R * 0.17;
+    g.globalAlpha = 0.45 + 0.25 * beat; g.lineWidth = R * 0.024;
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + nx * len * 0.6, y + ny * len * 0.6, x + nx * len + tx * beat * len * 0.55, y + ny * len + ty * beat * len * 0.55); g.stroke();
+  }
+  g.restore();
+  specimenBody(g, smoothPath(pts), P, R * 0.72);
+  g.save(); g.globalAlpha = 0.35; g.strokeStyle = P.rim; g.lineWidth = R * 0.02;
+  for (let i = 0; i < n; i += 3) { const [x, y] = pts[i]; g.beginPath(); g.moveTo(x * 0.93, y * 0.9); g.lineTo(x * 0.86, y * 0.8); g.stroke(); }
+  g.restore();
+  strand(g, [[R * 0.95, R * 0.42], [R * 0.6, R * 0.34], [R * 0.3, R * 0.24], [R * 0.1, R * 0.16]], 'rgba(0,18,28,0.55)', R * 0.15);
+  strand(g, [[R * 0.95, R * 0.42], [R * 0.6, R * 0.34], [R * 0.3, R * 0.24], [R * 0.1, R * 0.16]], P.rim, R * 0.025, 0.55);
+  glowDot(g, R * 0.08, R * 0.15, R * 0.14, 'rgba(255,236,170,0.9)', 0.7);
+  for (let k = 0; k < 5; k++) {                         // cyclosis: food vacuoles circulate
+    const t = a + k * TAU / 5, x = Math.cos(t) * R * 0.85, y = Math.sin(t) * R * 0.3;
+    blobFill(g, circlePath(R * 0.085, x, y), 'rgba(255,255,255,0.05)', 'rgba(210,248,255,0.5)', R * 0.015);
+    glowDot(g, x, y, R * 0.06, k % 2 ? 'rgba(255,214,120,0.9)' : 'rgba(150,255,140,0.85)', 0.8);
+  }
+  g.save(); g.translate(-R * 0.12, -R * 0.06); g.rotate(0.12);
+  blobFill(g, ellipsePath(R * 0.44, R * 0.22), 'rgba(170,232,255,0.24)', P.rim, R * 0.03);
+  granules(g, 22, 3, inDisc(R * 0.36, R * 0.16), 'rgba(225,250,255,0.9)', R * 0.012, R * 0.026);
+  g.restore();
+  glowDot(g, R * 0.26, -R * 0.2, R * 0.1, P.lite, 0.95);
+  for (const [cx, cy, off] of [[R * 0.78, -R * 0.12, 0], [-R * 0.86, -R * 0.06, Math.PI]]) {
+    const fill = Math.max(0, Math.sin(a + off)), vr = R * (0.04 + 0.1 * fill);
+    g.save(); g.strokeStyle = P.lite; g.lineCap = 'round'; g.globalAlpha = 0.35 + 0.4 * (1 - fill); g.lineWidth = R * 0.03;
+    for (let k = 0; k < 7; k++) { const t = k / 7 * TAU; g.beginPath(); g.moveTo(cx + Math.cos(t) * vr, cy + Math.sin(t) * vr * 0.7); g.lineTo(cx + Math.cos(t) * R * 0.3, cy + Math.sin(t) * R * 0.2); g.stroke(); }
+    g.restore();
+    blobFill(g, circlePath(vr, cx, cy), 'rgba(220,250,255,0.18)', 'rgba(230,252,255,0.8)', R * 0.02);
+  }
+  granules(g, 36, 14, inDisc(R * 1.2, R * 0.45), P.lite, R * 0.01, R * 0.022, R * 0.03, a);
+}
+/* Euglena: spindle body with spiral pellicle strips, one long anterior flagellum
+ * from the reservoir, a red eyespot beside it, many green chloroplasts with
+ * pyrenoids, paramylon grains, nucleus toward the rear. Identity rim: pink. */
+function drawEuglena(g, R, a) {
+  const P = PAL.euglena, len = R * 1.5, bend = R * 0.08 * Math.sin(a);
+  const w = s => R * 0.62 * Math.sqrt(Math.max(0, 1 - Math.pow((s - 0.12) / 1.12, 2))) * (s < -0.4 ? 1 - 0.4 * (-0.4 - s) : 1) + R * 0.02;
+  const pts = spindlePts(len, bend, w);
+  specimenBody(g, smoothPath(pts), P, R * 0.7);
+  g.save(); smoothPath(pts)(g); g.clip(); g.strokeStyle = P.rim; g.globalAlpha = 0.12; g.lineWidth = R * 0.03;
+  for (let k = -9; k <= 9; k++) { g.beginPath(); g.moveTo(k * R * 0.22 - R * 0.6, -R); g.lineTo(k * R * 0.22 + R * 0.6, R); g.stroke(); }
+  g.restore();
+  const Rr = makeRNG(52);
+  for (let k = 0; k < 13; k++) {
+    const s = -0.75 + Rr() * 1.4, [x, y] = spindleAt(len, bend, s), off = (Rr() - 0.5) * w(s) * 1.2;
+    g.save(); g.translate(x, y + off); g.rotate(Rr() * TAU);
+    blobFill(g, ellipsePath(R * 0.17, R * 0.08), 'rgba(80,210,90,0.9)', 'rgba(190,255,180,0.7)', R * 0.018);
+    glowDot(g, 0, 0, R * 0.05, '#e6ffd0', 0.8); g.restore();
+  }
+  g.save(); g.fillStyle = 'rgba(255,255,240,0.65)';
+  for (let k = 0; k < 6; k++) { const s = -0.6 + k * 0.2, [x, y] = spindleAt(len, bend, s); g.save(); g.translate(x, y + (k % 2 ? 1 : -1) * R * 0.15); g.rotate(k); g.fillRect(-R * 0.06, -R * 0.02, R * 0.12, R * 0.04); g.restore(); }
+  g.restore();
+  const [nx, ny] = spindleAt(len, bend, -0.35);
+  blobFill(g, circlePath(R * 0.24, nx, ny), 'rgba(255,215,232,0.22)', P.rim, R * 0.03);
+  glowDot(g, nx, ny, R * 0.09, P.lite, 0.9);
+  const [rx, ry] = spindleAt(len, bend, 0.84);
+  blobFill(g, ellipsePath(R * 0.17, R * 0.09, rx, ry), 'rgba(0,20,10,0.45)', P.rim, R * 0.02);
+  glowDot(g, rx - R * 0.08, ry - R * 0.15, R * 0.14, '#ff3b3b', 0.95);
+  glowDot(g, rx - R * 0.08, ry - R * 0.15, R * 0.06, '#ffb0a0', 0.9);
+  g.save(); _blur(g, P.glow, R * 0.25);
+  flagellum(g, rx + R * 0.05, ry, 0, R * 1.95, R * 0.3, 1.4, a, P.rim, R * 0.09);
+  g.restore();
+}
+/* Bdellovibrio bacteriovorus: a comma-shaped (vibrioid) predatory bacterium.
+ * Prokaryote — a nucleoid, no nucleus. A single thick sheathed flagellum at the
+ * rear drives it; a tuft of pili at the front grips and bores into prey. */
+function drawBdellovibrio(g, R, a) {
+  const P = PAL.bdellovibrio, len = R * 1.25, bend = R * 0.32;
+  const w = s => R * 0.44 * Math.sqrt(Math.max(0, 1 - s * s * 0.94)) + R * 0.03;
+  g.save(); _blur(g, P.glow, R * 0.3);
+  const [bx, by] = spindleAt(len, bend, -1);
+  flagellum(g, bx + R * 0.1, by, Math.PI + 0.2, R * 1.5, R * 0.24, 1.3, a, P.mid, R * 0.15);
+  flagellum(g, bx + R * 0.1, by, Math.PI + 0.2, R * 1.5, R * 0.24, 1.3, a, P.lite, R * 0.05, 0.8);
+  g.restore();
+  const [fx, fy] = spindleAt(len, bend, 1);
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.6; g.lineWidth = R * 0.025; g.lineCap = 'round';
+  for (let k = -3; k <= 3; k++) { const t = k * 0.28 + Math.sin(a * 2 + k) * 0.08; g.beginPath(); g.moveTo(fx - R * 0.05, fy); g.lineTo(fx + Math.cos(t) * R * 0.32, fy + Math.sin(t) * R * 0.32); g.stroke(); }
+  g.restore();
+  const pts = spindlePts(len, bend, w);
+  specimenBody(g, smoothPath(pts), P, R * 0.7);
+  g.save(); g.globalAlpha = 0.4; g.strokeStyle = P.rim; g.lineWidth = R * 0.025; smoothPath(spindlePts(len, bend, s => w(s) * 0.78))(g); g.stroke(); g.restore();
+  g.save(); g.translate(0, -bend * 0.75); nucleoid(g, 31, len * 0.55, R * 0.18, P.lite, R * 0.05, a); g.restore();
+  granules(g, 22, 8, Rr => { const s = -0.85 + Rr() * 1.7, [x, y] = spindleAt(len, bend, s); return [x, y + (Rr() - 0.5) * w(s) * 1.2]; }, P.lite, R * 0.02, R * 0.04, R * 0.02, a);
+}
+/* Phagocyte (allied leukocyte): crawls on a ruffled lamellipodium at the front,
+ * drags a uropod behind, carries a lobed nucleus and an acidic (green) vacuole
+ * dissolving a bacterium — the Acidic Vacuoles weapon, in the cell itself. */
+function drawPhagocyte(g, R, a) {
+  const P = PAL.phagocyte;
+  specimenBody(g, circlePath(R * 0.2, -R * 0.86, R * 0.04), P, R * 0.32, { halo: 0.3 });
+  const outline = polarPts(t => {
+    const front = Math.exp(-Math.pow(angDiff(t, 0), 2) / 0.55);
+    return R * (0.86 + 0.24 * front + front * 0.05 * Math.sin(t * 15 + a * 2) + 0.025 * Math.sin(t * 5 - a) - 0.08 * Math.exp(-Math.pow(angDiff(t, Math.PI), 2) / 0.3));
+  }, 140);
+  specimenBody(g, smoothPath(outline), P, R);
+  g.save(); smoothPath(outline)(g); g.clip(); g.beginPath(); g.rect(R * 0.25, -R * 2, R * 3, R * 4); g.clip();
+  g.globalAlpha = 0.16; g.strokeStyle = P.lite; g.lineWidth = R * 0.32; smoothPath(outline)(g); g.stroke(); g.restore();
+  granules(g, 44, 71, inDisc(R * 0.72, R * 0.72, -R * 0.05, 0), P.lite, R * 0.01, R * 0.022, R * 0.025, a);
+  for (const [x, y, r] of [[-0.3, -0.16, 0.19], [-0.08, 0.12, 0.18], [-0.42, 0.16, 0.16]])
+    blobFill(g, circlePath(r * R, x * R, y * R), 'rgba(200,222,240,0.22)', P.rim, R * 0.028);
+  strand(g, [[-0.3 * R, -0.16 * R], [-0.08 * R, 0.12 * R], [-0.42 * R, 0.16 * R]], 'rgba(220,236,250,0.45)', R * 0.07);
+  const dig = 0.5 + 0.5 * Math.sin(a);
+  glowDot(g, R * 0.34, -R * 0.26, R * 0.3, 'rgba(157,255,95,0.55)', 0.7);
+  blobFill(g, circlePath(R * 0.2, R * 0.34, -R * 0.26), 'rgba(157,255,95,0.12)', 'rgba(205,255,175,0.75)', R * 0.025);
+  g.save(); g.translate(R * 0.34, -R * 0.26); g.rotate(0.7);
+  blobFill(g, capsulePath(R * 0.12, R * 0.05), 'rgba(95,180,255,' + (0.25 + 0.45 * dig) + ')'); g.restore();
+}
+/* Budding yeast: an ellipsoid mother cell with a thick wall, bud scars, a
+ * large central vacuole with a "dancing" granule, nucleus and mitochondria —
+ * and a daughter bud pinching off at the pole. */
+function drawYeast(g, R, a) {
+  const P = PAL.yeast, bt = Math.PI - 0.55, br = R * 0.5 * (1 + 0.04 * Math.sin(a));
+  const bx = Math.cos(bt) * R * 1.12, by = Math.sin(bt) * R * 0.98;
+  specimenBody(g, circlePath(br, bx, by), P, br, { halo: 0.45 });
+  blobFill(g, circlePath(br * 0.4, bx, by), 'rgba(255,240,200,0.08)', 'rgba(255,244,210,0.5)', R * 0.02);
+  const mother = ellipsePath(R * 1.0, R * 0.84);
+  specimenBody(g, mother, P, R);
+  g.save(); g.globalAlpha = 0.55; g.strokeStyle = P.rim; g.lineWidth = R * 0.07; ellipsePath(R * 0.92, R * 0.76)(g); g.stroke(); g.restore();
+  g.save(); g.strokeStyle = P.rim; g.globalAlpha = 0.6; g.lineWidth = R * 0.03;
+  for (const t of [0.7, 1.5]) { g.beginPath(); g.ellipse(Math.cos(t) * R * 0.86, Math.sin(t) * R * 0.72, R * 0.09, R * 0.05, t, 0, TAU); g.stroke(); }
+  g.restore();
+  blobFill(g, circlePath(R * 0.4, -R * 0.08, R * 0.08), 'rgba(255,245,215,0.08)', 'rgba(255,240,200,0.55)', R * 0.025);
+  glowDot(g, -R * 0.08 + Math.cos(a) * R * 0.15, R * 0.08 + Math.sin(a * 2) * R * 0.1, R * 0.08, P.lite, 0.9);
+  blobFill(g, circlePath(R * 0.18, R * 0.46, -R * 0.24), 'rgba(255,230,170,0.25)', P.rim, R * 0.03);
+  glowDot(g, R * 0.42, -R * 0.28, R * 0.08, P.lite, 0.9);
+  strand(g, [[R * 0.2, R * 0.5], [R * 0.36, R * 0.42], [R * 0.5, R * 0.46]], 'rgba(255,190,120,0.75)', R * 0.05);
+  strand(g, [[R * 0.6, R * 0.1], [R * 0.7, R * 0.24]], 'rgba(255,190,120,0.75)', R * 0.05);
+  strand(g, [[-R * 0.55, -R * 0.42], [-R * 0.4, -R * 0.52], [-R * 0.25, -R * 0.5]], 'rgba(255,190,120,0.75)', R * 0.05);
+  for (const [x, y] of [[0.55, 0.3], [-0.6, 0.35], [0.15, -0.6]]) glowDot(g, x * R, y * R, R * 0.09, '#fff1b8', 0.8);
+}
+/* Volvox: a hollow gel sphere tiled with hundreds of biflagellate somatic cells
+ * and carrying daughter colonies inside. It rolls — that is how it swims. */
+const VOLVOX_PTS = (() => { const pts = [], n = 150, gold = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) { const y = 1 - (i + 0.5) / n * 2, r = Math.sqrt(1 - y * y), t = i * gold; pts.push([Math.cos(t) * r, y, Math.sin(t) * r]); }
+  return pts; })();
+function drawVolvox(g, R, a) {
+  const P = PAL.volvox, rot = a, tilt = 0.45;
+  const proj = ([x, y, z]) => { const x1 = x * Math.cos(rot) + z * Math.sin(rot), z1 = -x * Math.sin(rot) + z * Math.cos(rot);
+    const y2 = y * Math.cos(tilt) - z1 * Math.sin(tilt), z2 = y * Math.sin(tilt) + z1 * Math.cos(tilt); return [x1, y2, z2]; };
+  specimenBody(g, circlePath(R), P, R, { rimGain: 0.7, halo: 0.5 });
+  const kids = [[0.42, 0.22, -0.2, 0.3], [-0.36, -0.2, 0.25, 0.27], [0.05, -0.08, 0.6, 0.22], [-0.1, 0.42, -0.5, 0.2]].map(([x, y, z, r]) => [proj([x, y, z]), r]).sort((p, q) => p[0][2] - q[0][2]);
+  for (const [[x, y, z], r] of kids) {
+    const al = 0.55 + 0.35 * (z + 1) / 2, cx = x * R * 0.62, cy = y * R * 0.62, rr = r * R;
+    blobFill(g, circlePath(rr, cx, cy), 'rgba(30,120,70,' + 0.5 * al + ')', 'rgba(150,255,200,' + 0.6 * al + ')', R * 0.02);
+    g.fillStyle = 'rgba(150,255,170,' + 0.8 * al + ')';
+    for (let k = 0; k < 10; k++) { const t = k / 10 * TAU + rot * 1.3; g.beginPath(); g.arc(cx + Math.cos(t) * rr * 0.72, cy + Math.sin(t) * rr * 0.72, R * 0.025, 0, TAU); g.fill(); }
+  }
+  const cells = VOLVOX_PTS.map(proj).sort((p, q) => p[2] - q[2]);
+  for (const [x, y, z] of cells) {
+    const px = x * R * 0.95, py = y * R * 0.95, front = z > 0, k = (z + 1) / 2;
+    if (front) {
+      const nx = x, ny = y, L = R * 0.08 * Math.sqrt(Math.max(0.05, 1 - z * z) + 0.15);
+      g.strokeStyle = 'rgba(200,255,230,' + (0.35 * k) + ')'; g.lineWidth = R * 0.01;
+      g.beginPath(); g.moveTo(px, py); g.lineTo(px + (nx + ny * 0.5) * L, py + (ny - nx * 0.5) * L); g.moveTo(px, py); g.lineTo(px + (nx - ny * 0.5) * L, py + (ny + nx * 0.5) * L); g.stroke();
+    }
+    g.fillStyle = front ? 'rgba(130,255,150,' + (0.45 + 0.5 * k) + ')' : 'rgba(80,190,120,' + (0.15 + 0.25 * k) + ')';
+    g.beginPath(); g.arc(px, py, R * (0.022 + 0.022 * k), 0, TAU); g.fill();
+  }
+}
+/* Tardigrade (water bear): a micro-animal, not a cell. Plump segmented body,
+ * four pairs of stubby clawed legs walking, a head with eyespots, buccal tube
+ * and pharyngeal bulb, and storage cells drifting in the body cavity. */
+function tardigradeLeg(g, P, R, bx, by, tx, ty) {
+  const ang = Math.atan2(ty - by, tx - bx), L = Math.hypot(tx - bx, ty - by);
+  g.save(); g.translate(bx, by); g.rotate(ang);
+  specimenBody(g, capsulePath(L / 2 + R * 0.12, R * 0.15), P, R * 0.4, { halo: 0.3 });
+  g.translate(L / 2 + R * 0.2, 0); g.strokeStyle = P.rim; g.lineWidth = R * 0.03; g.lineCap = 'round';
+  for (let k = -1.5; k <= 1.5; k++) { g.beginPath(); g.moveTo(0, k * R * 0.05); g.quadraticCurveTo(R * 0.1, k * R * 0.07, R * 0.12, k * R * 0.11 + R * 0.04); g.stroke(); }
+  g.restore();
+}
+function drawTardigrade(g, R, a) {
+  const P = PAL.tardigrade, legX = [0.62, 0.02, -0.58];
+  for (let i = 0; i < 3; i++) for (const side of [-1, 1]) {
+    const swing = Math.sin(a + i * 2.1 + (side > 0 ? Math.PI : 0)) * 0.24 * R, lift = Math.max(0, Math.cos(a + i * 2.1 + (side > 0 ? Math.PI : 0)));
+    tardigradeLeg(g, P, R, legX[i] * R + R * 0.02, side * R * 0.4, legX[i] * R + swing, side * R * (1.0 + 0.06 * lift));
+  }
+  for (const side of [-1, 1]) { const sw = Math.sin(a + (side > 0 ? 0 : Math.PI)) * 0.12 * R;
+    tardigradeLeg(g, P, R, -R * 1.05, side * R * 0.22, -R * 1.42 + sw * 0.5, side * R * (0.5 + sw / R * 0.3)); }
+  const outline = polarPts(t => 1, 120).map(([c, s]) => {
+    const x = R * 1.36 * c; let y = R * 0.6 * s * (1 - 0.2 * Math.pow(Math.max(0, c), 4));
+    for (const xi of [0.55, 0.0, -0.55]) y -= Math.sign(s) * R * 0.04 * Math.exp(-Math.pow(c * 1.36 - xi, 2) / 0.012);
+    return [x, y];
+  });
+  specimenBody(g, smoothPath(outline), P, R * 0.8);
+  g.save(); smoothPath(outline)(g); g.clip(); g.strokeStyle = P.rim; g.globalAlpha = 0.25; g.lineWidth = R * 0.025;
+  for (const xi of [0.55, 0.0, -0.55]) { g.beginPath(); g.ellipse(xi * R, 0, R * 0.12, R * 0.62, 0, -Math.PI / 2, Math.PI / 2); g.stroke(); }
+  g.restore();
+  blobFill(g, ellipsePath(R * 0.75, R * 0.24, -R * 0.2, 0), 'rgba(255,200,140,0.12)', 'rgba(255,220,180,0.3)', R * 0.02);
+  granules(g, 18, 44, inDisc(R * 0.9, R * 0.4, -R * 0.2, 0), 'rgba(255,226,180,0.95)', R * 0.035, R * 0.06, R * 0.04, a);
+  blobFill(g, ellipsePath(R * 0.13, R * 0.1, R * 0.82, 0), 'rgba(255,220,180,0.25)', P.rim, R * 0.025);
+  strand(g, [[R * 1.32, 0], [R * 0.95, 0]], P.rim, R * 0.03, 0.7);
+  blobFill(g, circlePath(R * 0.06, R * 1.3, 0), 'rgba(40,20,5,0.6)', P.rim, R * 0.02);
+  for (const s of [-1, 1]) blobFill(g, circlePath(R * 0.05, R * 1.06, s * R * 0.2), 'rgba(30,12,2,0.9)');
+}
+/* Physarum polycephalum: one giant multinucleate cell — a fan-shaped advancing
+ * front fed by a pulsing vein network (shuttle streaming), with finger-like
+ * trailing veins behind. */
+function drawPhysarum(g, R, a) {
+  const P = PAL.physarum;
+  const outline = polarPts(t => R * (0.62 + 0.46 * Math.exp(-Math.pow(angDiff(t, 0), 2) / 0.9) + 0.05 * Math.sin(t * 7 + a)), 180);
+  const body = smoothPath(outline);
+  specimenBody(g, body, P, R, { halo: 0.42 });
+  // the plasmodium trails a few thick, pulsing feeding tubes behind its fan
+  const tubes = [];
+  for (const k of [-0.5, 0, 0.5]) {
+    const pts = [];
+    for (let j = 0; j <= 8; j++) { const u = j / 8, x = -R * (0.5 + 0.82 * u), wob = Math.sin(a + k * 3 + u * 2.2) * R * 0.05 * u;
+      pts.push([x, k * R * (0.22 + 0.7 * u) + wob]); }
+    tubes.push(ribbonPath(pts, R * (0.32 + 0.04 * Math.sin(a + k)), R * 0.15));
+  }
+  drawExtensions(g, body, tubes, P, R, P.deep, 0.035);
+  const veins = [];
+  const branch = (x, y, ang, len, w, depth) => {
+    const x2 = x + Math.cos(ang) * len, y2 = y + Math.sin(ang) * len; veins.push([x, y, x2, y2, w, depth]);
+    if (depth < 3) { branch(x2, y2, ang - 0.42, len * 0.66, w * 0.62, depth + 1); branch(x2, y2, ang + 0.42, len * 0.66, w * 0.62, depth + 1); }
+  };
+  branch(-R * 0.9, 0, 0, R * 0.55, R * 0.16, 0);
+  for (const k of [-0.5, 0, 0.5]) veins.push([-R * 1.26, k * R * 0.9, -R * 0.62, k * R * 0.24, R * 0.12, 1]);
+  g.save(); g.lineCap = 'round';
+  for (const [x1, y1, x2, y2, w, dep] of veins) {
+    const pulse = 1 + 0.28 * Math.sin(a - dep * 1.2);
+    g.strokeStyle = 'rgba(150,180,10,0.55)'; g.lineWidth = w * pulse * 1.4; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    g.strokeStyle = P.lite; g.globalAlpha = 0.65; g.lineWidth = w * pulse * 0.45; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.globalAlpha = 1;
+  }
+  g.restore(); g.save(); body(g); g.clip();
+  g.strokeStyle = 'rgba(245,255,190,0.25)'; g.lineWidth = R * 0.02;
+  for (let k = 0; k < 16; k++) { const t = -1.1 + k * 0.146, r1 = R * 0.72, r2 = R * (0.98 + 0.05 * Math.sin(a + k)); g.beginPath(); g.moveTo(Math.cos(t) * r1, Math.sin(t) * r1); g.lineTo(Math.cos(t + 0.07) * r2, Math.sin(t + 0.07) * r2); g.stroke(); }
+  g.restore();
+  granules(g, 40, 17, inDisc(R * 0.85, R * 0.75, R * 0.05, 0), 'rgba(90,100,0,0.8)', R * 0.015, R * 0.03, R * 0.02, a);
+}
+/* Radiolarian: a central capsule inside nested silica lattice shells, long
+ * radial spines and fine axopodia streaming beads outward. It turns slowly. */
+function drawRadiolarian(g, R, a) {
+  const P = PAL.radiolarian, NS = 12, rot = a / NS;        // one spine spacing per loop → seamless
+  g.save(); g.strokeStyle = P.rim; g.lineCap = 'round';
+  for (let k = 0; k < NS * 2; k++) {
+    const t = (k + 0.5) / (NS * 2) * TAU + rot, c = Math.cos(t), s = Math.sin(t);
+    g.globalAlpha = 0.3; g.lineWidth = R * 0.012; g.beginPath(); g.moveTo(c * R * 0.95, s * R * 0.95); g.lineTo(c * R * 1.72, s * R * 1.72); g.stroke();
+    const bead = R * (1.0 + 0.7 * ((a / TAU + k * 0.37) % 1)); glowDot(g, c * bead, s * bead, R * 0.035, P.lite, 0.6);
+  }
+  g.restore();
+  g.save(); _blur(g, P.glow, R * 0.25);
+  for (let k = 0; k < NS; k++) {
+    const t = k / NS * TAU + rot, L = R * (k % 2 ? 1.28 : 1.6), c = Math.cos(t), s = Math.sin(t), nx = -s * R * 0.055, ny = c * R * 0.055;
+    g.fillStyle = 'rgba(225,245,255,0.85)'; g.beginPath(); g.moveTo(c * R * 0.8 + nx, s * R * 0.8 + ny); g.lineTo(c * L, s * L); g.lineTo(c * R * 0.8 - nx, s * R * 0.8 - ny); g.closePath(); g.fill();
+  }
+  g.restore();
+  specimenBody(g, circlePath(R), P, R, { rimGain: 0.8, halo: 0.4 });
+  const lattice = (shell, s, al) => {
+    g.save(); circlePath(shell)(g); g.clip(); g.strokeStyle = P.rim; g.lineWidth = R * 0.022;
+    const rowH = s * Math.sqrt(3) / 2, shift = (a / TAU) * s * 3;
+    for (let row = -6; row <= 6; row++) for (let col = -6; col <= 7; col++) {
+      const cx = col * s * 1.5 + shift - s * 6, cy = row * rowH * 2 + (col % 2 ? rowH : 0);
+      if (Math.hypot(cx, cy) > shell) continue;
+      const [px, py, z] = sphereMap(cx, cy, shell); const rr = s * 0.42 * (0.35 + 0.65 * z);
+      g.globalAlpha = al * (0.3 + 0.7 * z); g.beginPath(); g.ellipse(px, py, rr, rr * (0.5 + 0.5 * z), Math.atan2(py, px), 0, TAU); g.stroke();
+    }
+    g.restore();
+  };
+  lattice(R * 0.96, R * 0.24, 0.7);
+  blobFill(g, circlePath(R * 0.62), 'rgba(160,210,240,0.06)', 'rgba(230,248,255,0.45)', R * 0.025);
+  lattice(R * 0.6, R * 0.17, 0.45);
+  blobFill(g, circlePath(R * 0.36), 'rgba(255,190,120,0.3)', 'rgba(255,230,190,0.6)', R * 0.03);
+  for (let k = 0; k < 6; k++) { const t = k / 6 * TAU + rot * 2; glowDot(g, Math.cos(t) * R * 0.2, Math.sin(t) * R * 0.2, R * 0.08, 'rgba(255,214,110,0.9)', 0.8); }
+}
+
+/* ---- the animation registry ------------------------------------------- *
+ * size  = frame canvas px (painted at ~2× on-screen size for crisp DPR-2)  *
+ * body  = body radius as a fraction of the frame's half-size; the draw     *
+ *         code scales the frame so this radius equals the entity's radius  *
+ * vis   = extra on-screen scale for tiny threats so they read at a glance  */
+const SPEC_DEFS = {
+  virus:     { size: 72,  body: 0.36, frames: 12, fps: 10, vis: 1.45, draw: drawPhage },
+  bacterium: { size: 120, body: 0.3,  frames: 12, fps: 12, vis: 1.0, draw: drawRod },
+  spore:     { size: 120, body: 0.66, frames: 16, fps: 8,  vis: 1.0, draw: drawSpore, noRotate: true },
+  algae:     { size: 64,  body: 0.6,  frames: 12, fps: 6,  vis: 1.15, draw: drawChlorella },
+  influenza: { size: 64,  body: 0.48, frames: 12, fps: 8,  vis: 1.25, draw: drawFlu },
+  ecoli:     { size: 120, body: 0.33, frames: 12, fps: 12, vis: 1.0, draw: drawEcoli },
+  parasite:  { size: 144, body: 0.58, frames: 12, fps: 7,  vis: 1.0, draw: drawToxo },
+  amoeboid:  { size: 200, body: 0.6,  frames: 16, fps: 7,  vis: 1.0, draw: drawAmoeba },
+  cancer:    { size: 200, body: 0.68, frames: 12, fps: 6,  vis: 1.0, draw: drawCancer },
+  macrophage:{ size: 320, body: 0.5,  frames: 16, fps: 7,  vis: 1.0, draw: drawMacrophage },
+  // playable cell lines — the hero gets the biggest canvases
+  pc_paramecium:   { size: 176, body: 0.36, frames: 16, fps: 12, reach: 1.6, draw: drawParamecium },
+  pc_euglena:      { size: 200, body: 0.28, frames: 16, fps: 12, reach: 1.65, draw: drawEuglena },
+  pc_bdellovibrio: { size: 176, body: 0.32, frames: 12, fps: 14, reach: 1.45, draw: drawBdellovibrio },
+  pc_phagocyte:    { size: 160, body: 0.5,  frames: 16, fps: 8,  reach: 1.25, draw: drawPhagocyte },
+  pc_yeast:        { size: 160, body: 0.44, frames: 12, fps: 6,  reach: 1.6, draw: drawYeast },
+  pc_volvox:       { size: 160, body: 0.62, frames: 24, fps: 6,  reach: 1.12, draw: drawVolvox },
+  pc_tardigrade:   { size: 176, body: 0.4,  frames: 16, fps: 10, reach: 1.5, draw: drawTardigrade },
+  pc_physarum:     { size: 176, body: 0.48, frames: 12, fps: 6,  reach: 1.3, draw: drawPhysarum },
+  pc_radiolarian:  { size: 176, body: 0.48, frames: 16, fps: 6,  reach: 1.15, draw: drawRadiolarian },
+};
+const ANIM = {};
+function buildAnim(key) {
+  const d = SPEC_DEFS[key]; if (!d) return null;
+  const frames = [];
+  for (let i = 0; i < d.frames; i++) frames.push(makeSprite(d.size, (g, r) => d.draw(g, r * d.body, i / d.frames * TAU, i / d.frames)));
+  return ANIM[key] = { frames, body: d.size / 2 * d.body, fps: d.fps, vis: d.vis || 1, noRotate: !!d.noRotate };
+}
+function anim(key) { return ANIM[key] || buildAnim(key); }
+/* Per-entity animation phase from a golden-ratio sequence: well spread, so a
+ * swarm never beats in lockstep, and it never touches the gameplay RNG. */
+let _animSeq = 0;
+function nextAnimOffset() { _animSeq = (_animSeq + 0.6180339887) % 1; return _animSeq; }
+function animFrame(A, t, off = 0) { return A.frames[(Math.floor(t * A.fps + off * A.frames.length) % A.frames.length + A.frames.length) % A.frames.length]; }
+/* Warm the cache in small idle slices so the menu never hitches and the first
+ * elite to spawn doesn't stall a frame building its loop. */
+function prewarmSpecimens(keys) {
+  const q = keys.filter(k => !ANIM[k]);
+  const step = () => { const k = q.shift(); if (!k) return; buildAnim(k); setTimeout(step, 30); };
+  setTimeout(step, 60);
+}
+/* Flat-colour silhouette of a frame (hit flash, status tint, low-HP warning). */
+const _silCache = new WeakMap();
+function silhouette(img, color) {
+  let m = _silCache.get(img); if (!m) { m = {}; _silCache.set(img, m); }
+  if (m[color]) return m[color];
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  return m[color] = c;
+}
+
+/* ======================================================================== *
+ *  PICKUPS, PROJECTILES & POWER-UPS                                         *
+ *  Painted at 2× and drawn at their logical size (`drawSize`).             *
+ * ======================================================================== */
+const ITEM_RES = 2;
+function itemSprite(logical, draw) { const c = makeSprite(Math.ceil(logical * ITEM_RES), draw); c.drawSize = logical; return c; }
+/* Biomatter: a glossy droplet of cytoplasm, colour = richness tier. */
+function biomatterSprite(logical, col, glow, seed) {
+  return itemSprite(logical, (g, r) => {
+    const R = r * 0.56, pal = { deep: col.replace('rgb', 'rgba').replace(')', ',0.55)'), mid: glow, rim: '#ffffff', glow };
+    const pts = polarPts(t => R * (1 + 0.12 * Math.sin(t * 3 + seed) + 0.05 * Math.sin(t * 5 - seed)), 48);
+    specimenBody(g, smoothPath(pts), { deep: pal.deep, mid: glow, rim: 'rgba(255,255,255,0.85)', glow }, R, { halo: 0.9, edge: 0.07 });
+    glowDot(g, 0, 0, R * 0.8, col, 0.55);
+    glowDot(g, R * 0.25, R * 0.12, R * 0.22, '#ffffff', 0.55); glowDot(g, -R * 0.2, -R * 0.15, R * 0.3, '#ffffff', 0.7);
+  });
+}
+/* Glucose (C6H12O6): a pyranose ring — five carbons and the ring oxygen, with
+ * hydroxyl stubs. Tier = brightness. */
+function glucoseSprite(logical, bright) {
+  return itemSprite(logical, (g, r) => {
+    const R = r * 0.42; glowDot(g, 0, 0, r * 0.95, 'rgba(150,200,255,' + (0.35 + 0.3 * bright) + ')', 1);
+    const v = []; for (let i = 0; i < 6; i++) { const t = i / 6 * TAU - Math.PI / 2; v.push([Math.cos(t) * R, Math.sin(t) * R]); }
+    g.save(); g.lineCap = 'round';
+    v.forEach(([x, y], i) => { if (i === 0) return; strand(g, [[x, y], [x * 1.55, y * 1.55]], 'rgba(220,240,255,' + (0.6 + 0.4 * bright) + ')', r * 0.07); glowDot(g, x * 1.6, y * 1.6, r * 0.12, '#ffffff', 0.9); });
+    g.strokeStyle = 'rgba(235,248,255,' + (0.8 + 0.2 * bright) + ')'; g.lineWidth = r * 0.12; polyPath(v)(g); g.stroke();
+    v.forEach(([x, y], i) => { glowDot(g, x, y, r * 0.2, i === 0 ? '#ff9a8a' : '#ffffff', 1); });
+    g.restore();
+  });
+}
+function chestSprite() {
+  return itemSprite(48, (g, r) => {
+    const s = r * 0.8, gold = '#ffd166', goldD = '#a8791f';
+    glowDot(g, 0, s * 0.55, s * 1.05, 'rgba(255,209,102,0.45)', 1);                    // light pooling beneath
+    g.save(); g.shadowColor = 'rgba(255,200,90,0.8)'; g.shadowBlur = s * 0.35;
+    const body = g2 => { g2.beginPath(); g2.roundRect(-s * 0.82, -s * 0.12, s * 1.64, s * 0.86, s * 0.12); };
+    body(g); g.fillStyle = '#123236'; g.fill(); g.shadowBlur = 0;
+    const bg = g.createLinearGradient(0, -s * 0.12, 0, s * 0.74); bg.addColorStop(0, '#1f5257'); bg.addColorStop(1, '#0b2326');
+    body(g); g.fillStyle = bg; g.fill(); g.lineWidth = s * 0.08; g.strokeStyle = gold; g.stroke();
+    const lid = g2 => { g2.beginPath(); g2.moveTo(-s * 0.86, -s * 0.1); g2.lineTo(-s * 0.86, -s * 0.36); g2.bezierCurveTo(-s * 0.86, -s * 0.86, s * 0.86, -s * 0.86, s * 0.86, -s * 0.36); g2.lineTo(s * 0.86, -s * 0.1); g2.closePath(); };
+    const lg = g.createLinearGradient(0, -s * 0.8, 0, -s * 0.1); lg.addColorStop(0, '#2b6d70'); lg.addColorStop(1, '#14393c');
+    lid(g); g.fillStyle = lg; g.fill(); g.strokeStyle = gold; g.lineWidth = s * 0.08; g.stroke();
+    g.restore();
+    g.strokeStyle = goldD; g.lineWidth = s * 0.1;
+    for (const x of [-0.5, 0.5]) { g.beginPath(); g.moveTo(x * s, -s * 0.66); g.lineTo(x * s, s * 0.72); g.stroke(); }
+    g.strokeStyle = gold; g.lineWidth = s * 0.05;
+    for (const x of [-0.5, 0.5]) { g.beginPath(); g.moveTo(x * s, -s * 0.66); g.lineTo(x * s, s * 0.72); g.stroke(); }
+    const seam = g.createLinearGradient(-s, 0, s, 0); seam.addColorStop(0, 'rgba(255,240,180,0)'); seam.addColorStop(0.5, 'rgba(255,250,220,1)'); seam.addColorStop(1, 'rgba(255,240,180,0)');
+    g.fillStyle = seam; g.fillRect(-s * 0.84, -s * 0.15, s * 1.68, s * 0.08);
+    g.beginPath(); g.roundRect(-s * 0.2, -s * 0.24, s * 0.4, s * 0.46, s * 0.08); g.fillStyle = '#0a1c1e'; g.fill(); g.strokeStyle = gold; g.lineWidth = s * 0.06; g.stroke();
+    g.save(); g.strokeStyle = '#7dffd8'; g.lineWidth = s * 0.035; g.lineCap = 'round';
+    for (const ph of [0, Math.PI]) { g.beginPath(); for (let i = 0; i <= 12; i++) { const y = -s * 0.16 + i / 12 * s * 0.3, x = Math.sin(i / 12 * TAU + ph) * s * 0.09; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+    g.restore();
+    glowDot(g, 0, -s * 0.12, s * 0.35, 'rgba(255,240,190,0.7)', 0.7);
+    glowDot(g, -s * 0.45, -s * 0.55, s * 0.12, '#ffffff', 0.5);
+  });
+}
+function coinSprite() {
+  return itemSprite(24, (g, r) => {
+    const R = r * 0.6; glowDot(g, 0, 0, r, 'rgba(255,209,102,0.5)', 1);
+    const cg = g.createRadialGradient(0, 0, R * 0.2, 0, 0, R); cg.addColorStop(0, '#fff0b8'); cg.addColorStop(0.7, '#ffcf5a'); cg.addColorStop(1, '#c08a22');
+    g.fillStyle = cg; g.beginPath(); g.arc(0, 0, R, 0, TAU); g.fill();
+    g.strokeStyle = '#8a5e12'; g.lineWidth = R * 0.12; g.beginPath(); g.arc(0, 0, R * 0.82, 0, TAU); g.stroke();
+    g.strokeStyle = '#7a4f0c'; g.lineWidth = R * 0.11; g.lineCap = 'round';
+    for (const ph of [0, Math.PI]) { g.beginPath(); for (let i = 0; i <= 14; i++) { const y = -R * 0.55 + i / 14 * R * 1.1, x = Math.sin(i / 14 * TAU + ph) * R * 0.28; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+    g.lineWidth = R * 0.07; for (let i = 1; i < 6; i++) { const y = -R * 0.55 + i / 6 * R * 1.1, x = Math.sin(i / 6 * TAU) * R * 0.28; g.beginPath(); g.moveTo(-x, y); g.lineTo(x, y); g.stroke(); }
+  });
+}
+function healSprite() {
+  return itemSprite(30, (g, r) => {
+    const R = r * 0.62, P = { deep: 'rgba(16,70,34,0.7)', mid: '#6dff8a', rim: '#e2ffe8', glow: 'rgba(109,255,138,0.7)' };
+    specimenBody(g, circlePath(R), P, R, { halo: 0.8 });
+    g.fillStyle = '#eafff0'; g.beginPath(); g.roundRect(-R * 0.16, -R * 0.55, R * 0.32, R * 1.1, R * 0.12); g.roundRect(-R * 0.55, -R * 0.16, R * 1.1, R * 0.32, R * 0.12); g.fill();
+    glowDot(g, 0, 0, R * 0.7, 'rgba(160,255,180,0.6)', 0.6);
+  });
+}
+function nutrientSprite() {
+  return itemSprite(26, (g, r) => {
+    const R = r * 0.5, P = PAL.chlorella;
+    g.save(); g.rotate(-0.5);
+    specimenBody(g, ellipsePath(R * 1.1, R * 0.72), P, R, { halo: 0.9 });
+    g.strokeStyle = P.rim; g.globalAlpha = 0.5; g.lineWidth = R * 0.08;
+    for (const k of [-0.35, 0, 0.35]) { g.beginPath(); g.ellipse(k * R, 0, R * 0.12, R * 0.6, 0, 0, TAU); g.stroke(); }
+    g.restore(); glowDot(g, 0, 0, R * 0.5, '#f0ffc0', 0.85);
+  });
+}
+/* Power-up vesicles: one membrane style, a clean glyph per power. */
+const POWER_GLYPHS = {
+  magnet: (g, s) => { g.lineWidth = s * 0.22; g.lineCap = 'butt'; g.beginPath(); g.arc(0, -s * 0.05, s * 0.42, Math.PI, 0, true); g.stroke();
+    g.beginPath(); g.moveTo(-s * 0.42, -s * 0.05); g.lineTo(-s * 0.42, -s * 0.45); g.moveTo(s * 0.42, -s * 0.05); g.lineTo(s * 0.42, -s * 0.45); g.stroke(); },
+  health: (g, s) => { g.beginPath(); g.roundRect(-s * 0.15, -s * 0.5, s * 0.3, s, s * 0.08); g.roundRect(-s * 0.5, -s * 0.15, s, s * 0.3, s * 0.08); g.fill(); },
+  speed: (g, s) => { g.beginPath(); g.moveTo(s * 0.12, -s * 0.6); g.lineTo(-s * 0.32, s * 0.08); g.lineTo(-s * 0.02, s * 0.08); g.lineTo(-s * 0.14, s * 0.6); g.lineTo(s * 0.34, -s * 0.1); g.lineTo(s * 0.04, -s * 0.1); g.closePath(); g.fill(); },
+  frenzy: (g, s) => { g.beginPath(); g.moveTo(0, -s * 0.6); g.bezierCurveTo(s * 0.5, -s * 0.15, s * 0.42, s * 0.5, 0, s * 0.55); g.bezierCurveTo(-s * 0.42, s * 0.5, -s * 0.5, s * 0.05, -s * 0.15, -s * 0.22);
+    g.bezierCurveTo(-s * 0.1, 0, 0, 0.05 * s, s * 0.05, -s * 0.05); g.closePath(); g.fill(); },
+  freeze: (g, s) => { g.lineWidth = s * 0.1; g.lineCap = 'round';
+    for (let k = 0; k < 6; k++) { const t = k / 6 * TAU, c = Math.cos(t), si = Math.sin(t); g.beginPath(); g.moveTo(0, 0); g.lineTo(c * s * 0.55, si * s * 0.55);
+      for (const sgn of [-1, 1]) { const bx = c * s * 0.32, by = si * s * 0.32, t2 = t + sgn * 0.75; g.moveTo(bx, by); g.lineTo(bx + Math.cos(t2) * s * 0.18, by + Math.sin(t2) * s * 0.18); } g.stroke(); } },
+  bomb: (g, s) => { g.beginPath(); for (let k = 0; k < 16; k++) { const t = k / 16 * TAU, d = s * (k % 2 ? 0.26 : 0.6); k ? g.lineTo(Math.cos(t) * d, Math.sin(t) * d) : g.moveTo(Math.cos(t) * d, Math.sin(t) * d); } g.closePath(); g.fill(); },
+  lure: (g, s) => { g.lineWidth = s * 0.1; g.lineCap = 'round'; g.beginPath(); g.arc(0, 0, s * 0.12, 0, TAU); g.fill();
+    for (const rr of [0.3, 0.5]) for (const t of [0, Math.PI]) { g.beginPath(); g.arc(0, 0, s * rr, t - 0.7, t + 0.7); g.stroke(); } },
+};
+function powerSprite(id) {
+  const def = POWERS[id] || POWERS.health;
+  return itemSprite(34, (g, r) => {
+    const R = r * 0.62, P = { deep: 'rgba(8,20,28,0.9)', mid: def.color, rim: def.color, glow: def.color };
+    specimenBody(g, circlePath(R), P, R, { halo: 0.75, edge: 0.1, rimGain: 1.3 });
+    g.save(); g.shadowColor = def.color; g.shadowBlur = R * 0.35; g.fillStyle = '#ffffff'; g.strokeStyle = '#ffffff';
+    (POWER_GLYPHS[id] || POWER_GLYPHS.health)(g, R * 0.95); g.restore();
+  });
+}
+/* Projectiles. Scaled from their own width, so 2× painting is free. */
+const _dartCache = new Map();
+function dartFor(color) {
+  color = color || '#b07bff'; let c = _dartCache.get(color); if (c) return c;
+  c = makeSprite(64, (g, r) => {
+    glowDot(g, -r * 0.1, 0, r * 0.75, color, 0.35);
+    g.save(); g.shadowColor = color; g.shadowBlur = r * 0.25;
+    g.fillStyle = color; g.beginPath(); g.moveTo(r * 0.9, 0); g.lineTo(r * 0.22, -r * 0.2); g.lineTo(-r * 0.75, -r * 0.06); g.lineTo(-r * 0.75, r * 0.06); g.lineTo(r * 0.22, r * 0.2); g.closePath(); g.fill();
+    g.restore();
+    g.fillStyle = 'rgba(255,255,255,0.92)'; g.beginPath(); g.moveTo(r * 0.82, 0); g.lineTo(r * 0.2, -r * 0.07); g.lineTo(-r * 0.6, 0); g.lineTo(r * 0.2, r * 0.07); g.closePath(); g.fill();
+    g.strokeStyle = color; g.lineWidth = r * 0.05; g.lineCap = 'round';
+    for (const s of [-1, 1]) { g.beginPath(); g.moveTo(-r * 0.5, 0); g.lineTo(-r * 0.82, s * r * 0.24); g.stroke(); }
+  });
+  _dartCache.set(color, c); return c;
+}
+function buildItemArt() {
+  SPR.xp0 = biomatterSprite(22, 'rgb(157,255,176)', '#2fae50', 0.6);
+  SPR.xp1 = biomatterSprite(25, 'rgb(159,214,255)', '#2f7fd0', 1.9);
+  SPR.xp2 = biomatterSprite(28, 'rgb(199,155,255)', '#7a3ec8', 3.1);
+  SPR.xp3 = biomatterSprite(32, 'rgb(255,206,138)', '#d07a1f', 4.4);
+  SPR.biomass = SPR.xp0;
+  SPR.gluc0 = glucoseSprite(24, 0); SPR.gluc1 = glucoseSprite(27, 0.33); SPR.gluc2 = glucoseSprite(30, 0.66); SPR.gluc3 = glucoseSprite(34, 1);
+  SPR.biomassBig = healSprite(); SPR.nutrient = nutrientSprite(); SPR.coin = coinSprite(); SPR.chest = chestSprite();
+  for (const id in POWERS) SPR['pw_' + id] = powerSprite(id);
+  SPR.dart = dartFor('#b07bff');
+  SPR.needle = makeSprite(64, (g, r) => {
+    glowDot(g, 0, 0, r * 0.7, 'rgba(95,200,255,0.5)', 0.6);
+    strand(g, [[-r * 0.95, 0], [-r * 0.6, Math.sin(1) * r * 0.06], [-r * 0.3, 0]], 'rgba(200,240,255,0.55)', r * 0.04);
+    g.save(); g.shadowColor = '#5fc8ff'; g.shadowBlur = r * 0.2; g.fillStyle = '#dff6ff';
+    g.beginPath(); g.moveTo(r * 0.92, 0); g.lineTo(r * 0.1, -r * 0.09); g.lineTo(-r * 0.45, -r * 0.05); g.lineTo(-r * 0.45, r * 0.05); g.lineTo(r * 0.1, r * 0.09); g.closePath(); g.fill(); g.restore();
+    glowDot(g, r * 0.8, 0, r * 0.16, '#ffffff', 0.9);
+  });
+  SPR.acid = makeSprite(64, (g, r) => {
+    const P = { deep: 'rgba(40,90,10,0.75)', mid: '#9dff5f', rim: '#eaffd0', glow: 'rgba(157,255,95,0.7)' };
+    specimenBody(g, circlePath(r * 0.42), P, r * 0.42, { halo: 0.8 });
+    for (const [x, y, s] of [[-0.12, -0.1, 0.1], [0.14, 0.08, 0.07], [0.0, 0.18, 0.05]]) { g.strokeStyle = 'rgba(235,255,210,0.7)'; g.lineWidth = r * 0.03; g.beginPath(); g.arc(x * r, y * r, s * r, 0, TAU); g.stroke(); }
+    glowDot(g, 0, 0, r * 0.25, '#e8ffd0', 0.6);
+  });
+  SPR.toxglob = makeSprite(64, (g, r) => {
+    const P = { deep: 'rgba(60,20,90,0.8)', mid: '#c08bff', rim: '#efe0ff', glow: 'rgba(192,139,255,0.7)' };
+    specimenBody(g, smoothPath(polarPts(t => r * 0.42 * (1 + 0.1 * Math.sin(t * 4)), 40)), P, r * 0.42, { halo: 0.8 });
+    glowDot(g, -r * 0.08, -r * 0.06, r * 0.22, '#f1e6ff', 0.7);
+    for (const [x, y] of [[0.16, 0.1], [-0.15, 0.16]]) glowDot(g, x * r, y * r, r * 0.08, '#ffffff', 0.7);
+  });
+  buildFxArt();
+}
+/* ---- weapon-effect art, baked once in the same darkfield style ----------
+ * Each sprite's gameplay radius is (size/2) / ART_SCALE[key]; the margin holds
+ * the baked glow. Decorative scatter uses its own seeded RNG.               */
+function fxCanvas(size, key, draw) {
+  const c = makeSprite(size, draw); c.src = 'proc:' + key;     // tintedArt caches by .src
+  return c;
+}
+function buildFxArt() {
+  // Cytoplasmic Field: a charged membrane envelope — rim-lit edge, faint
+  // inner shell, vesicles riding just under the membrane (it rotates slowly).
+  ART.fieldAura = fxCanvas(512, 'fieldAura', (g, h) => {
+    const R = h / ART_SCALE.fieldAura, rnd = makeRNG(4101);
+    const fill = g.createRadialGradient(0, 0, R * 0.25, 0, 0, R);
+    fill.addColorStop(0, 'rgba(95,200,255,0.015)'); fill.addColorStop(0.75, 'rgba(95,200,255,0.06)'); fill.addColorStop(1, 'rgba(120,215,255,0.16)');
+    g.save(); _blur(g, 'rgba(95,200,255,0.55)', R * 0.08); g.fillStyle = fill; g.beginPath(); g.arc(0, 0, R, 0, TAU); g.fill(); g.restore();
+    g.save(); g.beginPath(); g.arc(0, 0, R, 0, TAU); g.clip(); g.strokeStyle = '#5fc8ff';
+    for (const [w, al] of [[0.16, 0.06], [0.08, 0.1], [0.035, 0.18]]) { g.globalAlpha = al; g.lineWidth = R * w * 2; g.beginPath(); g.arc(0, 0, R, 0, TAU); g.stroke(); }
+    g.restore();
+    g.strokeStyle = 'rgba(190,240,255,0.75)'; g.lineWidth = Math.max(1.5, R * 0.012); g.beginPath(); g.arc(0, 0, R, 0, TAU); g.stroke();
+    g.strokeStyle = 'rgba(150,225,255,0.16)'; g.lineWidth = R * 0.008; g.beginPath(); g.arc(0, 0, R * 0.64, 0, TAU); g.stroke();
+    for (let i = 0; i < 26; i++) { const a = rnd() * TAU, d = R * (0.8 + 0.14 * rnd()), s = R * (0.012 + 0.018 * rnd());
+      glowDot(g, Math.cos(a) * d, Math.sin(a) * d, s * 3, 'rgba(160,230,255,0.5)', 0.7);
+      g.strokeStyle = 'rgba(210,245,255,0.6)'; g.lineWidth = Math.max(1, s * 0.4); g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, s, 0, TAU); g.stroke(); }
+  });
+  // Mucilage Aura: a sticky biofilm — soft irregular edge, slime strands, bubbles.
+  ART.mucusAura = fxCanvas(512, 'mucusAura', (g, h) => {
+    const R = h / ART_SCALE.mucusAura, rnd = makeRNG(4202);
+    const edge = smoothPath(polarPts(t => R * (0.95 + 0.03 * Math.sin(t * 5 + 1) + 0.02 * Math.sin(t * 11)), 120));
+    const fill = g.createRadialGradient(0, 0, R * 0.2, 0, 0, R);
+    fill.addColorStop(0, 'rgba(150,100,235,0.03)'); fill.addColorStop(0.8, 'rgba(150,100,235,0.09)'); fill.addColorStop(1, 'rgba(190,140,255,0.18)');
+    g.save(); _blur(g, 'rgba(176,123,255,0.5)', R * 0.06); edge(g); g.fillStyle = fill; g.fill(); g.restore();
+    g.save(); edge(g); g.clip(); g.strokeStyle = '#b07bff';
+    for (const [w, al] of [[0.12, 0.07], [0.05, 0.12]]) { g.globalAlpha = al; g.lineWidth = R * w * 2; edge(g); g.stroke(); }
+    g.globalAlpha = 0.14; g.lineWidth = R * 0.006; g.strokeStyle = '#e2ccff'; g.lineCap = 'round';
+    for (let i = 0; i < 9; i++) { const a = rnd() * TAU, d1 = R * (0.3 + 0.4 * rnd()), sp = 0.4 + 0.6 * rnd();
+      g.beginPath(); g.arc(0, 0, d1, a, a + sp); g.stroke(); }
+    g.restore();
+    g.strokeStyle = 'rgba(214,180,255,0.6)'; g.lineWidth = Math.max(1.5, R * 0.01); edge(g); g.stroke();
+    for (let i = 0; i < 22; i++) { const a = rnd() * TAU, d = R * Math.sqrt(0.15 + 0.8 * rnd()), s = R * (0.008 + 0.022 * rnd());
+      g.strokeStyle = 'rgba(226,204,255,' + (0.18 + 0.3 * rnd()) + ')'; g.lineWidth = Math.max(1, s * 0.35); g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, s, 0, TAU); g.stroke(); }
+  });
+  // Toxic pool (tinted per hazard): neutral light so the hazard colour carries it.
+  ART.hazardPool = fxCanvas(256, 'hazardPool', (g, h) => {
+    const R = h / 1.15, rnd = makeRNG(4303);
+    const edge = smoothPath(polarPts(t => R * (0.9 + 0.06 * Math.sin(t * 3 + 0.7) + 0.04 * Math.sin(t * 7 + 2)), 90));
+    const fill = g.createRadialGradient(0, 0, R * 0.1, 0, 0, R);
+    fill.addColorStop(0, 'rgba(255,255,255,0.5)'); fill.addColorStop(0.7, 'rgba(255,255,255,0.3)'); fill.addColorStop(1, 'rgba(255,255,255,0.55)');
+    g.save(); _blur(g, 'rgba(255,255,255,0.6)', R * 0.12); edge(g); g.fillStyle = fill; g.fill(); g.restore();
+    g.save(); edge(g); g.clip();
+    for (let i = 0; i < 7; i++) { const a = rnd() * TAU, d = R * 0.55 * rnd(), s = R * (0.12 + 0.16 * rnd());
+      g.fillStyle = 'rgba(255,255,255,0.12)'; g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, s, 0, TAU); g.fill(); }
+    g.restore();
+    g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = Math.max(1.5, R * 0.03); edge(g); g.stroke();
+    for (let i = 0; i < 11; i++) { const a = rnd() * TAU, d = R * 0.7 * Math.sqrt(rnd()), s = R * (0.03 + 0.06 * rnd());
+      g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = Math.max(1, R * 0.014); g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, s, 0, TAU); g.stroke();
+      glowDot(g, Math.cos(a) * d - s * 0.3, Math.sin(a) * d - s * 0.3, s * 0.4, 'rgba(255,255,255,0.9)', 0.8); }
+  });
+  // Caustic Flood: an expanding wash of acid — a soft front with beading foam.
+  ART.causticRing = fxCanvas(512, 'causticRing', (g, h) => {
+    const R = h / ART_SCALE.causticRing, rnd = makeRNG(4404);
+    const ring = g.createRadialGradient(0, 0, R * 0.55, 0, 0, R);
+    ring.addColorStop(0, 'rgba(157,255,95,0)'); ring.addColorStop(0.7, 'rgba(157,255,95,0.1)'); ring.addColorStop(0.93, 'rgba(180,255,120,0.38)'); ring.addColorStop(1, 'rgba(157,255,95,0)');
+    g.save(); _blur(g, 'rgba(157,255,95,0.6)', R * 0.05); g.fillStyle = ring; g.beginPath(); g.arc(0, 0, R, 0, TAU); g.fill(); g.restore();
+    g.strokeStyle = 'rgba(230,255,200,0.7)'; g.lineWidth = Math.max(1.5, R * 0.012);
+    g.beginPath(); for (let i = 0; i <= 160; i++) { const t = i / 160 * TAU, d = R * (0.93 + 0.012 * Math.sin(t * 19) + 0.008 * Math.sin(t * 41)); i ? g.lineTo(Math.cos(t) * d, Math.sin(t) * d) : g.moveTo(Math.cos(t) * d, Math.sin(t) * d); } g.stroke();
+    for (let i = 0; i < 60; i++) { const a = rnd() * TAU, d = R * (0.84 + 0.12 * rnd()), s = R * (0.006 + 0.016 * rnd());
+      g.strokeStyle = 'rgba(235,255,215,' + (0.3 + 0.4 * rnd()) + ')'; g.lineWidth = Math.max(1, s * 0.4); g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, s, 0, TAU); g.stroke(); }
+  });
+  // Spore Burst mine: a dormant golden spore with a warty coat and a live core.
+  const SP = { deep: 'rgba(92,60,8,0.88)', mid: '#ffd166', rim: '#fff1c4', glow: 'rgba(255,209,102,0.6)', lite: '#fff8e0' };
+  ART.sporeMine = fxCanvas(128, 'sporeMine', (g, h) => {
+    const R = h / ART_SCALE.sporeMine;
+    const coat = smoothPath(polarPts(t => R * (0.86 + 0.07 * Math.max(0, Math.sin(t * 9))), 72));
+    specimenBody(g, coat, SP, R, { halo: 0.5, edge: 0.05 });
+    for (let i = 0; i < 9; i++) { const t = i / 9 * TAU + 0.17; glowDot(g, Math.cos(t) * R * 0.86, Math.sin(t) * R * 0.86, R * 0.12, SP.rim, 0.55); }
+    g.strokeStyle = 'rgba(255,241,196,0.35)'; g.lineWidth = R * 0.04; g.beginPath(); g.arc(0, 0, R * 0.5, 0, TAU); g.stroke();
+    glowDot(g, 0, 0, R * 0.42, 'rgba(255,170,60,0.9)', 1); glowDot(g, 0, 0, R * 0.18, '#ffffff', 0.95);
+  });
+  // Spore Burst detonation: a flash and a shell of spores flung outward.
+  ART.sporeBoom = fxCanvas(384, 'sporeBoom', (g, h) => {
+    const R = h / ART_SCALE.sporeBoom, rnd = makeRNG(4505);
+    glowDot(g, 0, 0, R, 'rgba(255,209,102,0.4)', 1); glowDot(g, 0, 0, R * 0.45, 'rgba(255,240,200,0.6)', 1);
+    g.strokeStyle = 'rgba(255,225,150,0.55)'; g.lineWidth = Math.max(1.5, R * 0.02); g.beginPath(); g.arc(0, 0, R * 0.86, 0, TAU); g.stroke();
+    g.lineCap = 'round';
+    for (let i = 0; i < 46; i++) { const a = rnd() * TAU, d = R * (0.35 + 0.6 * Math.sqrt(rnd())), s = R * (0.015 + 0.03 * rnd()), x = Math.cos(a) * d, y = Math.sin(a) * d;
+      g.strokeStyle = 'rgba(255,214,120,0.35)'; g.lineWidth = s * 0.8; g.beginPath(); g.moveTo(x * 0.8, y * 0.8); g.lineTo(x, y); g.stroke();
+      glowDot(g, x, y, s * 2.2, 'rgba(255,209,102,0.6)', 0.8);
+      g.fillStyle = 'rgba(255,246,220,0.95)'; g.beginPath(); g.arc(x, y, s * 0.7, 0, TAU); g.fill(); }
+  });
+}
+/* Free radical: an unstable, jittering reactive-oxygen mote (8-frame loop). */
+SPEC_DEFS.radical = { size: 64, body: 0.34, frames: 8, fps: 14, draw: (g, R, a) => {
+  glowDot(g, 0, 0, R * 2.4, 'rgba(176,123,255,0.5)', 1); glowDot(g, 0, 0, R * 1.5, 'rgba(157,255,95,0.25)', 1);
+  g.strokeStyle = '#d3b4ff'; g.lineWidth = R * 0.16; g.lineCap = 'round';
+  for (let k = 0; k < 7; k++) { const t = k / 7 * TAU + a * 0.6, o = R * (1.15 + 0.35 * Math.sin(a * 3 + k * 2.3)); g.beginPath(); g.moveTo(Math.cos(t) * R * 0.45, Math.sin(t) * R * 0.45); g.lineTo(Math.cos(t + 0.15) * o, Math.sin(t + 0.15) * o); g.stroke(); }
+  glowDot(g, 0, 0, R * 0.7, '#a874ff', 1); glowDot(g, 0, 0, R * 0.32, '#ffffff', 0.9);
+} };
+
+/* Character-select portraits share the in-game art. */
 const specimenPortraits = new Map();
 function specimenPortrait(c) {
   if (!specimenPortraits.has(c.id)) {
-    const image=makeSprite(160,(g,r)=>{
-      const viz=CHAR_VIZ[c.id]; g.scale(viz.elong,1/Math.sqrt(viz.elong));
-      drawLivingCell(g,r*.57,c.color,1,viz.feature==='pseudopods'?.14:.055);
-      g.strokeStyle=c.color; g.lineWidth=1;
-      for(let i=0;i<24;i++){const a=i/24*TAU;g.beginPath();g.moveTo(Math.cos(a)*r*.58,Math.sin(a)*r*.58);g.lineTo(Math.cos(a+.025)*r*.66,Math.sin(a+.025)*r*.66);g.stroke();}
-    });
-    specimenPortraits.set(c.id,image.toDataURL());
+    const A = anim('pc_' + c.id);
+    specimenPortraits.set(c.id, A ? A.frames[0].toDataURL() : '');
   }
   return specimenPortraits.get(c.id);
 }
-function membranePath(g, r, t, wobble = 0.055) {
-  g.beginPath();
-  for (let i=0;i<=64;i++) {
-    const a=i/64*TAU, d=r*(1+wobble*Math.sin(a*3+t*.7)+wobble*.4*Math.cos(a*5-t*.4));
-    i ? g.lineTo(Math.cos(a)*d,Math.sin(a)*d) : g.moveTo(Math.cos(a)*d,Math.sin(a)*d);
-  }
-  g.closePath();
-}
-function drawLivingCell(g, r, color, t=0, wobble=.055) {
-  g.save(); g.shadowBlur=0;
-  const body=g.createRadialGradient(-r*.3,-r*.4,r*.06,0,0,r*1.12);
-  body.addColorStop(0,'#b7ddbd77'); body.addColorStop(.45,'#508e7855'); body.addColorStop(.83,'#163d3677'); body.addColorStop(1,color);
-  membranePath(g,r,t,wobble); g.fillStyle=body; g.fill();
-  g.strokeStyle=color; g.lineWidth=Math.max(1,r*.018); g.stroke();
-  membranePath(g,r*.94,t,wobble); g.strokeStyle='#d8eadc88'; g.lineWidth=Math.max(.5,r*.008); g.stroke();
-  // Cytoplasmic granules, stable positions with a gentle internal drift.
-  g.fillStyle='#e1edbd66';
-  for(let i=0;i<38;i++) { const a=i*2.39996+t*.035, d=r*(.26+((i*17)%61)/100);
-    g.beginPath(); g.arc(Math.cos(a)*d,Math.sin(a)*d,r*(.009+(i%3)*.004),0,TAU); g.fill(); }
-  // Mitochondria with folded inner membranes.
-  for(let i=0;i<5;i++) {
-    const a=i*1.31+.4, d=r*(.5+(i%2)*.15);
-    g.save(); g.translate(Math.cos(a)*d,Math.sin(a)*d); g.rotate(a+.6);
-    g.fillStyle='#c5a96588'; g.strokeStyle='#e7d59b'; g.lineWidth=Math.max(.5,r*.009);
-    g.beginPath(); g.ellipse(0,0,r*.14,r*.065,0,0,TAU); g.fill(); g.stroke();
-    g.beginPath(); for(let j=0;j<9;j++){ const x=-r*.10+j*r*.025,y=Math.sin(j*2.5)*r*.04; j?g.lineTo(x,y):g.moveTo(x,y); } g.stroke(); g.restore();
-  }
-  // Nucleus, nucleolus and chromatin threads.
-  const ng=g.createRadialGradient(-r*.1,-r*.08,0,0,0,r*.33);
-  ng.addColorStop(0,'#ccbadd'); ng.addColorStop(.4,'#827d9d'); ng.addColorStop(1,'#353d5888');
-  g.fillStyle=ng; g.strokeStyle='#c8b6d999'; g.lineWidth=Math.max(1,r*.014);
-  g.beginPath(); g.ellipse(-r*.07,r*.02,r*.31,r*.27,-.4,0,TAU); g.fill(); g.stroke();
-  g.strokeStyle='#e3c9dc88'; g.lineWidth=Math.max(.6,r*.012);
-  for(let k=0;k<3;k++) { g.beginPath(); for(let j=0;j<=14;j++){ const x=-r*.28+j*r*.027,y=r*(-.1+k*.095)+Math.sin(j*.8+k)*r*.04; j?g.lineTo(x,y):g.moveTo(x,y); } g.stroke(); }
-  g.fillStyle='#e9d5c5'; g.beginPath(); g.arc(-r*.12,-r*.055,r*.07,0,TAU); g.fill();
-  // Vacuoles retain the transparent appearance of a wet specimen.
-  for(let k=0;k<3;k++){ const a=k*2.1+.9; g.fillStyle='#a9d8ce18'; g.strokeStyle='#c1e3da66'; g.lineWidth=Math.max(.6,r*.01); g.beginPath(); g.arc(Math.cos(a)*r*.63,Math.sin(a)*r*.63,r*(.08+k*.018),0,TAU); g.fill(); g.stroke(); }
-  g.strokeStyle='#ecffe9aa'; g.lineWidth=Math.max(1,r*.018); g.beginPath(); g.arc(0,0,r*.91,3.5,4.8); g.stroke();
-  g.restore();
-}
-function buildLabSprites() {
-  for (const [key,color,shape] of [['virus','#d1df91','virus'],['subvirus','#d1df91','virus'],['bacterium','#8bc9cd','rod'],['spore','#d8ac79','spore'],['amoeboid','#bf9fc5','cell'],['macrophage','#dc9296','cell']]) {
-    SPR[key]=makeSprite(key==='macrophage'?256:128,(g,r)=>{
-      if(shape==='cell') { drawLivingCell(g,r*.83,color,1,.14); return; }
-      if(shape==='rod') {
-        g.strokeStyle='#b7e7dfaa'; g.lineWidth=1.1; g.beginPath();
-        for(let i=0;i<30;i++){ const x=-r*.5-i*r*.014,y=Math.sin(i*.4)*r*.08; i?g.lineTo(x,y):g.moveTo(x,y); } g.stroke();
-        g.save(); g.scale(1,.48);
-        const grad=g.createLinearGradient(0,-r,0,r); grad.addColorStop(0,'#d2e9d8');grad.addColorStop(.35,'#659b9e');grad.addColorStop(1,'#224f59');
-        g.fillStyle=grad;g.strokeStyle=color;g.lineWidth=2;g.beginPath();g.ellipse(0,0,r*.75,r*.75,0,0,TAU);g.fill();g.stroke();g.restore();
-        g.strokeStyle='#ebdfaba0';g.lineWidth=1.5;g.beginPath();for(let i=0;i<24;i++){ const x=-r*.45+i*r*.04,y=Math.sin(i*.8)*r*.16;i?g.lineTo(x,y):g.moveTo(x,y); }g.stroke();
-        g.fillStyle='#e4f0d3aa';for(let i=0;i<14;i++){g.beginPath();g.arc(Math.cos(i*2.4)*r*.6,Math.sin(i*2.4)*r*.23,1.5,0,TAU);g.fill();}return;
-      }
-      const R=r*.60;
-      g.strokeStyle=color;g.fillStyle=color;g.lineWidth=2;
-      for(let i=0;i<12;i++){const a=i/12*TAU,x=Math.cos(a),y=Math.sin(a);g.beginPath();g.moveTo(x*R,y*R);g.lineTo(x*r*.85,y*r*.85);g.stroke();g.beginPath();g.arc(x*r*.85,y*r*.85,shape==='virus'?r*.055:r*.024,0,TAU);g.fill();}
-      const grad=g.createRadialGradient(-R*.3,-R*.3,0,0,0,R);grad.addColorStop(0,color);grad.addColorStop(.65,shape==='virus'?'#677f46':'#99734f');grad.addColorStop(1,'#273a30');
-      g.fillStyle=grad;g.beginPath();g.arc(0,0,R,0,TAU);g.fill();g.strokeStyle=color;g.lineWidth=1.5;g.stroke();
-      g.strokeStyle='#e7eed499';g.lineWidth=1;for(let i=0;i<6;i++){const a=i/6*TAU;g.beginPath();g.moveTo(0,0);g.lineTo(Math.cos(a)*R,Math.sin(a)*R);g.stroke();}
-      g.fillStyle='#233c36';g.beginPath();g.arc(0,0,R*.32,0,TAU);g.fill();g.strokeStyle='#d6deaaaa';g.beginPath();for(let i=0;i<18;i++){const a=i*.8,d=R*.025*i; i?g.lineTo(Math.cos(a)*d,Math.sin(a)*d):g.moveTo(0,0);}g.stroke();
-    });
-  }
-}
+
+/* ---- culture medium ----------------------------------------------------- *
+ * The floor used to be stamped with dozens of out-of-focus "ghost cells" that *
+ * read as more creatures. It is now agar: fine grain, faint fibre strands and *
+ * a little soft debris, low enough in contrast that everything alive pops.   */
 function buildCultureTexture() {
-  const tile=document.createElement('canvas');tile.width=tile.height=768;
-  const g=tile.getContext('2d'),random=makeRNG(43192);
-  // Faint out-of-focus tissue, never bright enough to resemble live threats.
-  for(let i=0;i<65;i++){
-    const x=random()*768,y=random()*768,r=14+random()*55;
-    g.save();g.translate(x,y);g.rotate(random()*TAU);g.scale(1,.6+random()*.6);
-    g.fillStyle='#92b79b05';g.strokeStyle='#a4ceb311';g.lineWidth=1.3;
-    g.beginPath();g.ellipse(0,0,r,r*.8,0,0,TAU);g.fill();g.stroke();
-    g.strokeStyle='#a8c8a70b';g.beginPath();g.ellipse(0,0,r*.88,r*.7,0,0,TAU);g.stroke();
-    g.fillStyle='#bcbbdc0b';g.beginPath();g.arc(r*.12,0,r*.22,0,TAU);g.fill();g.restore();
+  const S = 512, tile = document.createElement('canvas'); tile.width = tile.height = S;
+  const g = tile.getContext('2d'), random = makeRNG(43192);
+  const wrap = fn => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { g.save(); g.translate(dx, dy); fn(); g.restore(); } };
+  for (let i = 0; i < 2600; i++) { const x = random() * S, y = random() * S, s = 1 + random() * 1.6;
+    g.fillStyle = i % 3 ? 'rgba(190,225,205,0.028)' : 'rgba(0,8,10,0.07)'; g.fillRect(x, y, s, s); }
+  g.lineCap = 'round';
+  for (let i = 0; i < 16; i++) {
+    let x = random() * S, y = random() * S, ang = random() * TAU; const pts = [[x, y]], w = 0.8 + random() * 1.4;
+    for (let k = 0; k < 12; k++) { ang += (random() - 0.5) * 0.7; x += Math.cos(ang) * 20; y += Math.sin(ang) * 20; pts.push([x, y]); }
+    wrap(() => strand(g, pts, 'rgba(170,215,195,0.045)', w));
   }
-  for(let i=0;i<1800;i++){g.fillStyle=i%2?'#c7dabc09':'#010c1117';g.fillRect(random()*768,random()*768,1+random()*2,1+random()*2);}
-  // Sparse etched measurement marks replace the arcade dot grid.
-  g.strokeStyle='#c5dbba13';g.lineWidth=1;
-  for(let x=96;x<768;x+=192)for(let y=96;y<768;y+=192){g.beginPath();g.moveTo(x-4,y);g.lineTo(x+4,y);g.moveTo(x,y-4);g.lineTo(x,y+4);g.stroke();}
+  for (let i = 0; i < 12; i++) { const x = random() * S, y = random() * S, r = 5 + random() * 16;
+    wrap(() => glowDot(g, x, y, r, 'rgba(170,220,200,0.06)', 1)); }
+  g.strokeStyle = 'rgba(197,219,186,0.06)'; g.lineWidth = 1;
+  for (let x = 64; x < S; x += 256) for (let y = 64; y < S; y += 256) { g.beginPath(); g.moveTo(x - 4, y); g.lineTo(x + 4, y); g.moveTo(x, y - 4); g.lineTo(x, y + 4); g.stroke(); }
   return tile;
 }
-let specimenFrame=-1;
+/* Parallax depth: soft out-of-focus discs, cached once (they used to rebuild a
+ * radial gradient per blob per frame — a real cost on phones). */
+const _bokeh = new Map();
+function bokehSprite(col) {
+  if (_bokeh.has(col)) return _bokeh.get(col);
+  const c = makeSprite(128, (g, r) => glowDot(g, 0, 0, r, col, 1)); _bokeh.set(col, c); return c;
+}
+
+/* ---- title-screen specimen ---------------------------------------------- */
+let specimenFrame = -1;
 function drawSpecimenPreview(now) {
-  const cv=document.getElementById('specimen-preview');if(!cv)return;
-  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const tick=reduced?0:Math.floor(now/50);if(tick===specimenFrame)return;specimenFrame=tick;
-  const g=cv.getContext('2d'),t=reduced?0:now/1000;
-  g.clearRect(0,0,720,720);g.save();g.translate(360,350);
-  const bg=g.createRadialGradient(0,0,40,0,0,310);bg.addColorStop(0,'#63856a33');bg.addColorStop(1,'#20423800');g.fillStyle=bg;g.fillRect(-360,-350,720,720);
-  g.strokeStyle='#b6c8a926';g.lineWidth=1;
-  for(const r of [260,280]){g.beginPath();g.arc(0,0,r,0,TAU);g.stroke();}
-  for(let i=0;i<72;i++){const a=i/72*TAU,r=i%6===0?270:276;g.beginPath();g.moveTo(Math.cos(a)*r,Math.sin(a)*r);g.lineTo(Math.cos(a)*280,Math.sin(a)*280);g.stroke();}
-  g.save();g.rotate(-.5+Math.sin(t*.15)*.025);g.scale(1.12,.86);
-  // Dozens of cilia on an enlarged observational specimen.
-  g.strokeStyle='#b9d4ac77';g.lineWidth=1;
-  for(let i=0;i<78;i++){const a=i/78*TAU,r=174*(1+.055*Math.sin(a*3+t*.7)+.022*Math.cos(a*5-t*.4));g.beginPath();g.moveTo(Math.cos(a)*r,Math.sin(a)*r);g.quadraticCurveTo(Math.cos(a+.018)*(r+10),Math.sin(a+.018)*(r+10),Math.cos(a+.035)*(r+16+Math.sin(i+t*2)*3),Math.sin(a+.035)*(r+16+Math.sin(i+t*2)*3));g.stroke();}
-  drawLivingCell(g,174,'#b8dbaa',t);g.restore();
-  // Satellite microbes stay distinct from the annotated central specimen.
-  for(let i=0;i<3;i++){const a=i*2.1+t*.015,d=230;g.save();g.translate(Math.cos(a)*d,Math.sin(a)*d);g.rotate(a);g.globalAlpha=.45;g.scale(1,.7);drawLivingCell(g,18+i*7,'#8fb4a7',t+i);g.restore();}
-  g.font='10px Consolas,monospace';g.lineWidth=1;
-  const label=(text,x,y,tx,ty)=>{g.strokeStyle='#bdcda369';g.fillStyle='#dce5c5';g.beginPath();g.moveTo(x,y);g.lineTo(tx+(tx<0?65:-10),ty-4);g.lineTo(tx,ty-4);g.stroke();g.beginPath();g.arc(x,y,2,0,TAU);g.fill();g.fillText(text,tx,ty-12);};
-  label('NUCLEUS',-15,0,-270,-95);label('CELL MEMBRANE',145,-76,190,-150);label('MITOCHONDRIA',75,67,166,170);
-  g.fillStyle='#91ae9c';g.font='9px Consolas,monospace';g.fillText('MORPHOLOGY / ADAPTIVE',-112,313);g.restore();
+  const cv = document.getElementById('specimen-preview'); if (!cv) return;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const tick = reduced ? 0 : Math.floor(now / 50); if (tick === specimenFrame) return; specimenFrame = tick;
+  const g = cv.getContext('2d'), t = reduced ? 0 : now / 1000;
+  g.clearRect(0, 0, 720, 720); g.save(); g.translate(360, 350);
+  const bg = g.createRadialGradient(0, 0, 40, 0, 0, 310); bg.addColorStop(0, '#2c5a5c44'); bg.addColorStop(1, '#20423800'); g.fillStyle = bg; g.fillRect(-360, -350, 720, 720);
+  g.strokeStyle = '#b6c8a926'; g.lineWidth = 1;
+  for (const r of [260, 280]) { g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); }
+  for (let i = 0; i < 72; i++) { const a = i / 72 * TAU, r = i % 6 === 0 ? 270 : 276; g.beginPath(); g.moveTo(Math.cos(a) * r, Math.sin(a) * r); g.lineTo(Math.cos(a) * 280, Math.sin(a) * 280); g.stroke(); }
+  // satellites: small real organisms drifting at the edge of the field
+  for (const [k, key, d, sz] of [[0, 'algae', 232, 30], [1, 'influenza', 226, 26], [2, 'bacterium', 236, 34]]) {
+    const A = anim(key); if (!A) continue; const ang = k * 2.1 + t * 0.03, fr = animFrame(A, t, k * 0.3), sc = sz / A.body / 2;
+    g.save(); g.translate(Math.cos(ang) * d, Math.sin(ang) * d); g.rotate(ang + Math.PI / 2); g.globalAlpha = 0.5; g.scale(sc, sc); g.drawImage(fr, -fr.width / 2, -fr.height / 2); g.restore();
+  }
+  // the specimen itself, drawn live at full size
+  const R = 118, rot = -0.42 + Math.sin(t * 0.15) * 0.03;
+  g.save(); g.rotate(rot); SPEC_LIVE = true;
+  glowDot(g, 0, 0, R * 1.9, 'rgba(47,246,255,0.10)', 1);
+  drawParamecium(g, R, (t * 1.1) % TAU);
+  SPEC_LIVE = false; g.restore();
+  const at = (x, y) => [x * Math.cos(rot) - y * Math.sin(rot), x * Math.sin(rot) + y * Math.cos(rot)];
+  g.font = '10px Consolas,monospace'; g.lineWidth = 1;
+  const label = (text, lx, ly, tx, ty) => { const [x, y] = at(lx, ly); g.strokeStyle = '#bdcda369'; g.fillStyle = '#dce5c5';
+    g.beginPath(); g.moveTo(x, y); g.lineTo(tx + (tx < 0 ? 110 : -10), ty - 4); g.lineTo(tx, ty - 4); g.stroke(); g.beginPath(); g.arc(x, y, 2, 0, TAU); g.fill(); g.fillText(text, tx, ty - 12); };
+  label('MACRONUCLEUS', -R * 0.12, -R * 0.06, -300, -150);
+  label('CILIA', R * 0.3, -R * 0.78, 170, -190);
+  label('CONTRACTILE VACUOLE', R * 0.78, -R * 0.12, 150, -80);
+  label('ORAL GROOVE', R * 0.45, R * 0.3, 150, 175);
+  label('FOOD VACUOLE', -R * 0.6, R * 0.2, -300, 170);
+  g.fillStyle = '#91ae9c'; g.font = '9px Consolas,monospace'; g.fillText('MORPHOLOGY / CILIATE', -112, 313); g.restore();
 }
 function drawInstrumentReticle() {
   if(game.state==='menu')return;
@@ -6872,9 +7543,10 @@ function init() {
   loadSave();
   Sound.init();
   Music.init();
-  buildSprites();
-  buildLabSprites();
-  loadArt();            // hand-drawn art swaps in over the procedural sprites
+  buildItemArt();       // pickups, power-ups, projectiles (small, built up front)
+  loadArt();            // supporting PNGs: weapon effects and UI icons
+  // organisms build lazily on first use; warm the common ones in idle slices
+  prewarmSpecimens(['pc_' + (SAVE.lastChar || 'paramecium'), 'virus', 'algae', 'bacterium', 'radical', 'influenza', 'ecoli', 'spore', 'parasite', 'amoeboid', 'cancer', 'macrophage']);
   updateVersionTag();
   setupCanvas();
   setupInput();
