@@ -2,9 +2,24 @@
 
 An educational **microbial survivors roguelite**. Pilot a single cell through a rising tide of viruses, bacteria, toxic spores and a macrophage boss — survive, level up, evolve your organelles, and trigger screen-clearing **Apex Mutations**. Or start as a lone human cell and **mitotically divide into a fighting colony** in the new **Cellular Swarm** mode. Every weapon, organelle and enemy is rooted in real cell biology, with the science explained in an in-game codex.
 
-The game ships as an **installable app** — a **Windows `.exe`** (Electron) and an **Android `.apk`** (Capacitor), both built by CI. Under the hood the engine is a single Canvas2D `index.html` with zero runtime dependencies, drawing a hand-painted sprite set from `assets/`; the installers bundle both into a native shell.
+The game ships as an **installable app** — a **Windows `.exe`** (Electron) and an **Android `.apk`** (Capacitor), both built by CI. Under the hood the engine is a single Canvas2D `index.html` with zero runtime dependencies; every organism, pickup and weapon effect is painted in code at load time, and the installers bundle it into a native shell.
 
 ---
+
+## 1.5.0 — Specimen art overhaul and dish-wall fixes
+
+### Fixes
+- **Chests no longer spawn outside the barrier.** Objective zones (and the reward chest dropped at their centre) could be placed past the dish wall when an objective started near the rim. Every placement now fits wholly inside the glass with clearance: pickups and chests, scattering drops, objective zones, boost pads, terrain hazards and the extinction-event boss. Enemies knocked or charmed past the wall are pulled back in.
+- The artwork counter in the version tag no longer misreports missing files.
+
+### Graphics overhaul
+- **One consistent darkfield-microscopy style.** Every organism is redrawn to look like what it is: a T4-style bacteriophage, spiky influenza virions, flagellated bacilli and E. coli with fimbriae, warty fungal spores, Chlorella with its cup chloroplast, crescent Toxoplasma, a lobed amoeba, a blebbing cancer cell and a macrophage with supple filopodia. Translucent bodies, rim-lit membranes and real organelles throughout.
+- **All 9 playable cell lines** are anatomically drawn and animated: Paramecium (metachronal cilia, oral groove, contractile vacuoles), Euglena, Bdellovibrio, phagocyte, budding yeast, Volvox, tardigrade, Physarum and radiolarian. Swarm followers and Mitosis clones use the player's own species.
+- **Seamless animation loops** for every creature (beating flagella, rolling spores, crawling pseudopods, pulsing vacuoles). They are pre-rendered once, so each frame costs one image draw, with no live blur or gradients. That is lighter on phones than 1.4.
+- **New pickups and weapon effects** in the same style: biomatter and glucose tiers, a teal-and-gold chest with a beacon, coin, power-ups, membrane-envelope Cytoplasmic Field, biofilm Mucilage Aura, organic acid pools, the Caustic Flood wash and Spore Burst mines.
+- The player is drawn slightly larger than its hitbox so it reads first, with a lighter shield ring. The agar background is calmer.
+
+Validation: 15 automated regression checks (4 new ones cover the dish wall), plus headless captures of every creature, all nine cell lines, Cellular Swarm and full-arsenal combat at 60 fps. The Windows and Android packages for 1.5.0 come from CI once this is merged to `main`.
 
 ## Local playability and polish update
 
@@ -24,17 +39,17 @@ The title screen is now a laboratory observation station with an animated, annot
 
 Run `npm test` with Node 22+ for the dependency-free regression suite. For a browser preview, serve this folder with `python -m http.server 8765 --bind 127.0.0.1` and visit `http://127.0.0.1:8765`.
 
-Validation: 11 automated regression checks plus browser smoke checks for menu selection, live combat, pause, comfort controls, and continue-run. Windows/Android packaging and full-length balance playtests have not been performed for this update. Existing snapshots created before this update cannot recover colony data that was never saved. Run snapshots still rebuild transient enemies, pickups, and objectives when resumed.
+Validation (1.4): 11 automated regression checks plus browser smoke checks for menu selection, live combat, pause, comfort controls, and continue-run. Windows/Android packaging and full-length balance playtests have not been performed for this update. Existing snapshots created before this update cannot recover colony data that was never saved. Run snapshots still rebuild transient enemies, pickups, and objectives when resumed.
 
 ## ▶ Install & play
 
-Grab the latest build from the **[v1.4.0 Release](../../releases/tag/v1.4.0)**:
+Grab the latest build from the **[v1.5.0 Release](../../releases/tag/v1.5.0)**:
 
 | Platform | Download |
 |---|---|
-| **Windows** (installer) | `MutagenicSurvivors-Setup-1.4.0.exe` |
-| **Windows** (portable, no install) | `MutagenicSurvivors-Portable-1.4.0.exe` |
-| **Android** | `MutagenicSurvivors-1.4.0.apk` — sideload; enable "Install unknown apps" |
+| **Windows** (installer) | `MutagenicSurvivors-Setup-1.5.0.exe` |
+| **Windows** (portable, no install) | `MutagenicSurvivors-Portable-1.5.0.exe` |
+| **Android** | `MutagenicSurvivors-1.5.0.apk` — sideload; enable "Install unknown apps" |
 
 Progress saves locally. Use **💾 Save · Backup & Transfer** in the menu to move a save code between devices.
 
@@ -85,7 +100,7 @@ Progress saves locally. Use **💾 Save · Backup & Transfer** in the menu to mo
 
 ## 🖥 Desktop build (`.exe`)
 
-CI (`.github/workflows/build-desktop.yml`) builds it automatically on every push and attaches the `.exe` files to the v1.4.0 Release. To build locally (needs [Node.js](https://nodejs.org) 18+):
+CI (`.github/workflows/build-desktop.yml`) builds it automatically on every push and attaches the `.exe` files to the v1.5.0 Release. To build locally (needs [Node.js](https://nodejs.org) 18+):
 
 ```bash
 npm install        # Electron + electron-builder
@@ -112,7 +127,7 @@ npm run stage && npm run icons && npm run add && npm run apk
 | Path | Purpose |
 |------|---------|
 | `index.html` | **The whole game** — markup, styles and engine in one file |
-| `assets/` | Hand-painted sprite set (enemies, player, pickups, FX, UI) loaded at runtime |
+| `assets/` | UI artwork and a few stroke effects loaded at runtime (creatures and items are drawn in code) |
 | `main.js` | Electron main process (opens a window, loads `index.html`) |
 | `package.json` | App metadata + `electron-builder` packaging config |
 | `build/icon.png` | 1024² app icon (reused for Windows `.ico` and Android launcher icons) |
@@ -124,11 +139,7 @@ npm run stage && npm run icons && npm run add && npm run apk
 
 ### 🎨 Artwork
 
-Sprites live in `assets/` and are loaded by the `ART` layer at boot. Every sprite
-is still generated procedurally by `buildSprites()` first, so the artwork is a
-progressive enhancement: the game runs from the first frame and falls back to the
-generated look if a file is missing. To swap in new art, drop a replacement PNG at
-the same path — no code change needed.
+All organism, pickup and weapon-effect art is drawn in code by the **SPECIMEN ART** section of `index.html`, in one darkfield-microscopy house style. Each creature is defined once in `SPEC_DEFS` (canvas size, body radius, frame count, fps) with a draw function. That function paints one moment of a seamless loop; `buildAnim()` renders the frames lazily and `prewarmSpecimens()` builds the common ones during idle time. Pickups come from `buildItemArt()` and weapon effects from `buildFxArt()`. A few UI pieces and stroke effects still load PNGs from `assets/` through `ART_MANIFEST` (lens vignette, HUD icons, whip arc, tail sweep, boost pad). The game runs without them.
 
 ---
 
