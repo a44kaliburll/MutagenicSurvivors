@@ -6,6 +6,25 @@ The game ships as an **installable app** — a **Windows `.exe`** (Electron) and
 
 ---
 
+## 1.6.0 — Evolving soundtrack, weapon sounds and effects
+
+### Music
+- **The soundtrack evolves with your organism.** All 12 tracks now grow through five stages, named for the organism's progress: Protocell, Motile Cell, Armed Specialist, Complex Organism and Apex Lifeform. The stage follows your level (3 / 8 / 14 / 22), your apex mutations and, in Cellular Swarm, the size of your colony. Each stage adds instruments (pad and bass, then FM arpeggio and drums, then lead and backbeat, then counter-melody bells, then the full arrangement) and opens the mix brighter. Stage changes land on a bar line with a riser and crash.
+- Breakdowns every fourth phrase, a sidechain duck on the kick, a danger pulse when the screen fills up, a heartbeat at low HP, and muffled music on choice and pause screens. Boss fights play at full apex intensity.
+- A new audio engine underneath: shared reverb and echo, stereo panning by screen position, a mix compressor, and a voice limiter so big fights never turn to noise. Audio is suspended while the game is in the background.
+
+### Sound
+- **Each weapon has its own sound that grows with its level**, from cilia whooshes and acid splats to flagellar cracks, trichocyst snaps, phage launches and evo-dart stings. Continuous auras (Cytoplasmic Field and the Vortex Cilia apex) hum instead of blipping.
+- New sounds for hits and crits, shatter, necrosis, hemorrhage, charm, clones, spore detonations, field zaps, dodges, shield breaks, every power-up, chests, level-ups, the evolve choice, apex offers and evolutions, stage changes and the boss. Pickups, kills and level-ups are tuned to the chord that is playing.
+
+### Effects
+- **Projectiles glow brighter and trail more as their weapon levels.** Shots throw impact sparks, and volleys show a muzzle flash. Evo-darts change colour as the venom evolves (green, then yellow, then magenta).
+- Cilia Whips are drawn as a fan of real cilia that gets denser with level. Flagella strokes throw a pressure wave. The Cytoplasmic Field arcs lightning to cells inside it and carries orbiting charge. Mucilage drips, acid pools fizz, the Caustic Flood foams, and spores burst in goo.
+- Kills splash and shard by size. Picking a weapon or trait sends a DNA helix up your cell in its colour. Apex evolutions get a shockwave, and each evolution stage gets an announcement and a growing aura. Your organelles (passives) orbit your cell and gain trails as they level. Vortex Cilia is now a visible spinning saw.
+- New particle kinds (sparks, shards, goo, bubbles, flares and helix motes) are drawn additively from cached glow sprites, so effects stay within the 600-particle budget at 58–60 fps in full-arsenal and swarm fights.
+
+Validation: 22 automated regression checks. 7 new ones cover every sound effect against a strict Web Audio stand-in, every track at every stage, the stage progression, stage announcements and the new particles. Every track and effect was also rendered offline and checked for clipping, and muted headless play-throughs ran with no errors.
+
 ## 1.5.0 — Specimen art overhaul and dish-wall fixes
 
 ### Fixes
@@ -43,13 +62,13 @@ Validation (1.4): 11 automated regression checks plus browser smoke checks for m
 
 ## ▶ Install & play
 
-Grab the latest build from the **[v1.5.0 Release](../../releases/tag/v1.5.0)**:
+Grab the latest build from the **[v1.6.0 Release](../../releases/tag/v1.6.0)**:
 
 | Platform | Download |
 |---|---|
-| **Windows** (installer) | `MutagenicSurvivors-Setup-1.5.0.exe` |
-| **Windows** (portable, no install) | `MutagenicSurvivors-Portable-1.5.0.exe` |
-| **Android** | `MutagenicSurvivors-1.5.0.apk` — sideload; enable "Install unknown apps" |
+| **Windows** (installer) | `MutagenicSurvivors-Setup-1.6.0.exe` |
+| **Windows** (portable, no install) | `MutagenicSurvivors-Portable-1.6.0.exe` |
+| **Android** | `MutagenicSurvivors-1.6.0.apk` — sideload; enable "Install unknown apps" |
 
 Progress saves locally. Use **💾 Save · Backup & Transfer** in the menu to move a save code between devices.
 
@@ -92,15 +111,17 @@ Progress saves locally. Use **💾 Save · Backup & Transfer** in the menu to mo
 - **Micro-boost pads** you channel mid-fight, **loot chests** (Common→Legendary) with a reward cinematic, and a persistent **Genome Lab** of meta-upgrades.
 - **Bio-Codex** (the science behind every entity) and a **Dev Asset Inspector** (live tables for enemies, weapons, organelles, apex, hazards, boosts, mutations, formulas — and the soundtrack).
 
-**Soundtrack**
-- **12 procedurally-generated chiptune tracks** (distinct keys, tempos and drum grooves), synthesized live by a built-in Web Audio engine.
-- **🎵 Soundtrack jukebox on the title screen** and a **Music tab in the pause menu**: tap to play and **pin** a track for every run, or **Shuffle** for a fresh one each run. Press `N` in-run to cycle. Boss fights hot-swap to **Apex Bloom** and restore your track on victory.
+**Soundtrack and sound**
+- **An adaptive score that evolves with you.** 12 procedurally generated tracks (distinct keys, tempos and drum grooves) are synthesized live by a built-in Web Audio engine, and each one grows through **five evolution stages**. As a Protocell you hear a muffled pad, bass and drifting bubbles. Then the arpeggio and drums arrive, then the lead and backbeat, then counter-melody bells, and finally a full, bright Apex Lifeform arrangement. Stage changes land on the bar line with a riser and a cymbal crash.
+- The score reacts to the fight: kicks duck the music, a crowded screen adds a pulse, low HP brings in a heartbeat and closes the filter, and choice screens muffle it.
+- **Every weapon has its own voice** that fills out as it levels: cilia whoosh, acid sloshes and splats, flagella crack, needles snap, and the Cytoplasmic Field and Vortex Cilia hum continuously. Pickups, kill streaks and level-ups are tuned to the chord that is playing, so a streak climbs the harmony.
+- **🎵 Soundtrack jukebox on the title screen** and a **Music tab in the pause menu**: tap to play and **pin** a track for every run, or **Shuffle** for a fresh one each run. Press `N` in-run to cycle. Boss fights hot-swap to **Apex Bloom** and restore your track on victory. Audio goes quiet whenever the game is in the background.
 
 ---
 
 ## 🖥 Desktop build (`.exe`)
 
-CI (`.github/workflows/build-desktop.yml`) builds it automatically on every push and attaches the `.exe` files to the v1.5.0 Release. To build locally (needs [Node.js](https://nodejs.org) 18+):
+CI (`.github/workflows/build-desktop.yml`) builds it automatically on every push and attaches the `.exe` files to the v1.6.0 Release. To build locally (needs [Node.js](https://nodejs.org) 18+):
 
 ```bash
 npm install        # Electron + electron-builder

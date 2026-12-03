@@ -622,7 +622,7 @@
         <figcaption>One cell. Countless possible futures.</figcaption>
       </figure>
     </div>
-    <footer class="lab-footer"><span>MUTAGENIC SURVIVORS <span id="version-tag">v1.5.0</span></span><span>WASD / ARROWS · AUTO-FIRE · ESC TO PAUSE</span><span>LOCAL RESEARCH / AUTO-SAVED</span></footer>
+    <footer class="lab-footer"><span>MUTAGENIC SURVIVORS <span id="version-tag">v1.6.0</span></span><span>WASD / ARROWS · AUTO-FIRE · ESC TO PAUSE</span><span>LOCAL RESEARCH / AUTO-SAVED</span></footer>
   </div>
 
   <!-- ===== Mode select ===== -->
@@ -1796,14 +1796,17 @@ function decodeSave(str) {
 }
 
 /* ======================================================================== *
- *  SECTION 8b — PROCEDURAL AUDIO (Web Audio, bio-themed, zero sound files)   *
+ *  SECTION 8b — BIO-SYNTH AUDIO ENGINE (Web Audio, zero sound files, v1.6)   *
  *  Everything is synthesised live: wet squelchy blips, bubble pops, low      *
  *  membrane thuds, organic chimes — plus a near-subliminal cellular drone.   *
  *  Heavy events (hit/kill/shoot) are throttled so a 500-strong swarm dying   *
  *  at once can't machine-gun the speakers or clip.                          *
  * ======================================================================== */
+const ar = (a, b) => a + Math.random() * (b - a);   // audio-only randomness: never touches the gameplay RNG
 const Sound = {
-  ctx: null, master: null, on: true, vol: 0.6, _last: {},
+  ctx: null, master: null, comp: null, sfxBus: null, revSend: null, delaySend: null, noiseBuf: null,
+  on: true, vol: 0.6, _last: {}, _st: {}, voices: 0, maxVoices: 44, loops: {}, _frame: 0,
+  chord: [57, 60, 64],                 // the harmony now playing (MIDI); tuned SFX sing along with it
   init() {
     this.on = SAVE.sound ? SAVE.sound.on !== false : true;
     this.vol = (SAVE.sound && typeof SAVE.sound.vol === 'number') ? SAVE.sound.vol : 0.6;
@@ -1815,41 +1818,102 @@ const Sound = {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.on ? this.vol : 0;
-      this.master.connect(this.ctx.destination);
+      this._build(new AC());
       this._ambient();
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state === 'suspended' && !document.hidden && this.ctx.resume) this.ctx.resume();
     return this.ctx;
   },
+  /* The mix: every sound → (sfx bus | music bus) → glue compressor → master.
+   * Shared sends give everything one acoustic space: a synthetic "wet
+   * cytoplasm" hall and a soft echo used by the music lead and stingers. */
+  _build(c) {
+    this.ctx = c;
+    this.master = c.createGain(); this.master.gain.value = this.on ? this.vol : 0; this.master.connect(c.destination);
+    const comp = this.comp = c.createDynamicsCompressor();
+    comp.threshold.value = -16; comp.knee.value = 14; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.22;
+    comp.connect(this.master);
+    this.sfxBus = c.createGain(); this.sfxBus.gain.value = 0.85; this.sfxBus.connect(comp);
+    const rev = c.createConvolver(); rev.buffer = this._impulse(2.6, 2.4);
+    const revOut = c.createGain(); revOut.gain.value = 0.34; rev.connect(revOut); revOut.connect(comp);
+    this.revSend = c.createGain(); this.revSend.connect(rev);
+    const dl = c.createDelay(1.2); dl.delayTime.value = 0.33;
+    const fb = c.createGain(); fb.gain.value = 0.34;
+    const dlf = c.createBiquadFilter(); dlf.type = 'lowpass'; dlf.frequency.value = 2600;
+    dl.connect(dlf); dlf.connect(fb); fb.connect(dl);
+    const dlOut = c.createGain(); dlOut.gain.value = 0.28; dlf.connect(dlOut); dlOut.connect(comp); dlOut.connect(this.revSend);
+    this.delaySend = c.createGain(); this.delaySend.connect(dl); this._delay = dl;
+    // one shared noise buffer: every hat, whoosh and splat reads a random slice of it
+    const n = c.sampleRate * 2, nb = c.createBuffer(1, n, c.sampleRate), d = nb.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = nb;
+    return c;
+  },
+  _impulse(sec, decay) {                       // stereo noise tail that darkens as it decays
+    const c = this.ctx, n = Math.floor(c.sampleRate * sec), b = c.createBuffer(2, n, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch); let lp = 0;
+      for (let i = 0; i < n; i++) { const k = i / n; lp += (Math.random() * 2 - 1 - lp) * (0.92 - 0.8 * k); d[i] = lp * Math.pow(1 - k, decay); }
+    }
+    return b;
+  },
+  /* Hidden page → silence everything (music included); resume on return. */
+  setHidden(h) { if (!this.ctx || !this.ctx.suspend) return; if (h) this.ctx.suspend(); else if (this.on) this.ctx.resume(); },
   setVol(v) { this.vol = clamp(v, 0, 1); if (this.master) this.master.gain.value = this.on ? this.vol : 0; this._save(); },
   toggle() { this.on = !this.on; this.ensure(); if (this.master) this.master.gain.setTargetAtTime(this.on ? this.vol : 0, this.ctx.currentTime, 0.02); this._save(); return this.on; },
-  _save() { SAVE.sound = { on: this.on, vol: this.vol }; commitSave(); },
-  _ok(name, gap) { const t = this.ctx ? this.ctx.currentTime : 0; if ((this._last[name] || 0) + gap > t) return false; this._last[name] = t; return true; },
-  // --- synthesis primitives ---
-  tone(freq, dur, type, peak, slideTo, when) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime + (when || 0);
-    const o = c.createOscillator(); o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
-    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + dur);
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak || 0.25, t + Math.min(0.02, dur * 0.4));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
+  _save() { SAVE.sound = Object.assign({}, SAVE.sound, { on: this.on, vol: this.vol }); commitSave(); },
+  _ok(name, gap) { const t = this.ctx ? this.ctx.currentTime : 0, l = this._last[name]; if (l != null && l + gap > t) return false; this._last[name] = t; return true; },
+  _bump(name, win) {                           // streak counter: how many in a row, each within `win` s
+    const t = this.ctx.currentTime, e = this._st[name] || (this._st[name] = { n: 0, t: -9 });
+    e.n = (t - e.t < win) ? e.n + 1 : 0; e.t = t; return e.n;
   },
-  noise(dur, freq, q, peak, when) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime + (when || 0);
-    const n = Math.max(1, Math.floor(c.sampleRate * dur)), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-    const s = c.createBufferSource(); s.buffer = buf;
-    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 1000; f.Q.value = q || 1;
-    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak || 0.18, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  pan(x) { if (x == null || !game.camera || !view.w) return 0; return clamp((x - game.camera.x) / (view.w * 0.6), -1, 1) * 0.75; },
+  /* Chord-aware pitch: step i through the current chord's tones, `oct` octaves up. */
+  tone(i, oct) { const ch = this.chord, n = ch.length, k = ((i % n) + n) % n; return mtof(ch[k] + 12 * ((oct || 0) + Math.floor(i / n))); },
+  // --- synthesis primitives -------------------------------------------------
+  ev(o) {                                      // a per-event bus: panned, with a reverb send
+    const c = this.ctx, g = c.createGain(); g.gain.value = (o && o.gain != null ? o.gain : 1) * (this._mix || 1);
+    let out = g;
+    if (o && o.pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = o.pan; g.connect(p); out = p; }
+    out.connect(this.sfxBus);
+    if (o && o.wet) { const s = c.createGain(); s.gain.value = o.wet; out.connect(s); s.connect(this.revSend); }
+    return g;
   },
-  _ambient() {                                  // very quiet detuned cellular drone
+  /* One oscillator voice. o: type f f1 slide dur peak a det fm:[ratio,index,decay] lp:[f0,f1,q] nc */
+  osc(dest, t, o) {
+    const c = this.ctx, os = c.createOscillator(), dur = o.dur, end = t + dur;
+    os.type = o.type || 'sine'; os.frequency.setValueAtTime(o.f, t);
+    if (o.f1) os.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1), t + (o.slide || dur));
+    if (o.det) os.detune.value = o.det;
+    if (o.fm) {
+      const m = c.createOscillator(), mg = c.createGain(), idx = o.f * o.fm[1];
+      m.frequency.setValueAtTime(o.f * o.fm[0], t);
+      if (o.f1) m.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1 * o.fm[0]), t + (o.slide || dur));
+      mg.gain.setValueAtTime(idx, t); mg.gain.exponentialRampToValueAtTime(Math.max(0.01, idx * 0.02), t + (o.fm[2] || dur));
+      m.connect(mg); mg.connect(os.frequency); m.start(t); m.stop(end + 0.05);
+    }
+    const g = c.createGain(), a = Math.min(o.a || 0.004, dur * 0.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.peak || 0.2, t + a); g.gain.exponentialRampToValueAtTime(0.0001, end);
+    let node = os;
+    if (o.lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = o.lp[2] || 0.7; f.frequency.setValueAtTime(o.lp[0], t);
+      if (o.lp[1]) f.frequency.exponentialRampToValueAtTime(o.lp[1], end); node.connect(f); node = f; }
+    node.connect(g); g.connect(dest); os.start(t); os.stop(end + 0.05);
+    if (!o.nc) { this.voices++; os.onended = () => { this.voices--; }; }
+  },
+  /* One filtered-noise voice. o: dur peak a type f f1 q nc */
+  nz(dest, t, o) {
+    const c = this.ctx, s = c.createBufferSource(), dur = o.dur; s.buffer = this.noiseBuf; s.loop = true;   // long crashes/risers wrap instead of cutting off
+    const f = c.createBiquadFilter(); f.type = o.type || 'bandpass'; f.Q.value = o.q || 1;
+    f.frequency.setValueAtTime(o.f || 1000, t); if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + dur);
+    const g = c.createGain(), a = Math.min(o.a || 0.003, dur * 0.6);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(o.peak || 0.15, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(dest);
+    s.start(t, Math.random() * 1.6, dur + 0.05);
+    if (!o.nc) { this.voices++; s.onended = () => { this.voices--; }; }
+  },
+  _ambient() {                                  // very quiet detuned cellular drone under everything
     const c = this.ctx; if (!c) return;
-    const g = c.createGain(); g.gain.value = 0.014; g.connect(this.master);
+    const g = c.createGain(); g.gain.value = 0.012; g.connect(this.comp);
     [55, 82.5, 110].forEach((f, i) => {
       const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f;
       const lfo = c.createOscillator(); lfo.frequency.value = 0.05 + i * 0.03;
@@ -1857,32 +1921,237 @@ const Sound = {
       o.connect(g); o.start(); lfo.start();
     });
   },
-  // --- named bio sound effects ---
-  play(name) {
-    if (!this.on) return; const c = this.ensure(); if (!c) return;
-    switch (name) {
-      case 'shoot':  if (!this._ok('shoot', 0.045)) return; this.tone(520 + rand(-50, 50), 0.08, 'sine', 0.10, 300); break;
-      case 'hit':    if (!this._ok('hit', 0.04)) return; this.noise(0.04, 1500, 1.6, 0.05); break;
-      case 'kill':   if (!this._ok('kill', 0.028)) return; this.tone(460 + rand(-70, 70), 0.13, 'sine', 0.14, 110); this.noise(0.05, 650, 0.8, 0.04); break;
-      case 'hurt':   this.tone(190, 0.22, 'sawtooth', 0.22, 70); this.noise(0.14, 220, 0.7, 0.12); break;
-      case 'xp':     if (!this._ok('xp', 0.02)) return; this.tone(860 + rand(-40, 40), 0.03, 'triangle', 0.05); break;
-      case 'coin':   if (!this._ok('coin', 0.03)) return; this.tone(1080, 0.08, 'square', 0.07, 1550); break;
-      case 'heal':   this.tone(330, 0.18, 'sine', 0.16, 540); break;
-      case 'level':  [523, 659, 784].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.18, 0, i * 0.08)); break;
-      case 'mitosis': this.noise(0.16, 380, 0.6, 0.14); this.tone(220, 0.18, 'sine', 0.16, 440); this.tone(330, 0.16, 'sine', 0.12, 660, 0.05); break;  // wet cell-division doubling
-
-      case 'mutation': this.tone(300, 0.5, 'sawtooth', 0.14, 900); this.tone(303, 0.5, 'sawtooth', 0.12, 905); [523, 784, 1046].forEach((f, i) => this.tone(f, 0.3, 'sine', 0.12, 0, 0.12 + i * 0.09)); break;
-      case 'apex':   this.tone(220, 0.7, 'sawtooth', 0.18, 1100); [440, 660, 880, 1320].forEach((f, i) => this.tone(f, 0.4, 'triangle', 0.13, 0, i * 0.07)); break;
-      case 'objective': [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'sine', 0.16, 0, i * 0.07)); break;
-      case 'boost':  this.tone(440, 0.18, 'sine', 0.14, 880); this.tone(660, 0.16, 'triangle', 0.10, 0, 0.06); break;
-      case 'boss':   this.tone(140, 1.4, 'sawtooth', 0.22, 50); this.noise(1.2, 90, 0.5, 0.1); break;
-      case 'chest':  this.tone(523, 0.12, 'triangle', 0.14, 0); this.tone(784, 0.18, 'triangle', 0.14, 0, 0.07); break;
-      case 'ui':     this.tone(680, 0.03, 'sine', 0.08, 520); break;
+  // --- sustained loops (auras that hum while they exist) ----------------------
+  _buildLoop(id) {
+    const c = this.ctx, out = c.createGain(), nodes = []; out.gain.value = 0; out.connect(this.sfxBus);
+    const osc = (type, f, det, to) => { const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = det || 0; o.connect(to); o.start(); nodes.push(o); return o; };
+    if (id === 'vortex') {                      // buzz-saw: detuned saws, swept bandpass, tremolo at blade rate
+      const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 2.2;
+      const trem = c.createGain(); trem.gain.value = 0.6; f.connect(trem); trem.connect(out);
+      for (const d of [-14, 0, 11]) osc('sawtooth', 92, d, f);
+      const lg = c.createGain(); lg.gain.value = 0.4; lg.connect(trem.gain); osc('sine', 15, 0, lg);
+      const sg = c.createGain(); sg.gain.value = 520; sg.connect(f.frequency); osc('sine', 0.7, 0, sg);
+      return { out, nodes, base: 0.075 };
     }
+    // 'field': a charged-membrane hum with a slow shimmer, rooted on the current chord
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 650; f.Q.value = 3; f.connect(out);
+    const root = mtof(this.chord[0] - 12);
+    osc('sawtooth', root, 0, f); osc('sawtooth', root * 1.5, 7, f);
+    const lg = c.createGain(); lg.gain.value = 320; lg.connect(f.frequency); osc('sine', 0.35, 0, lg);
+    return { out, nodes, base: 0.03 };
+  },
+  setLoop(id, want) {
+    if (!this.on || !this.ctx || this.ctx.state !== 'running') return;
+    const L = this.loops[id] || (this.loops[id] = this._buildLoop(id));
+    L.want = want; L.seen = this._frame;
+  },
+  frame() {                                    // fade any loop the game stopped feeding this frame
+    if (this.ctx) {
+      const t = this.ctx.currentTime;
+      for (const id in this.loops) {
+        const L = this.loops[id], want = (L.seen === this._frame && game.state === 'running') ? L.want : 0;
+        L.out.gain.setTargetAtTime(want * L.base, t, 0.08);
+        if (want > 0) L.idle = 0;
+        else if (++L.idle > 120) { L.nodes.forEach(n => { try { n.stop(); } catch (e) { /* already stopped */ } }); L.out.disconnect(); delete this.loops[id]; }
+      }
+    }
+    this._frame++;
+  },
+  // --- named sound effects ----------------------------------------------------
+  play(name, o) {
+    if (!this.on || document.hidden) return;
+    const c = this.ensure(); if (!c || c.state !== 'running') return;
+    const fn = SFX[name]; if (!fn) return;
+    if (!SFX_PRIORITY[name] && this.voices > this.maxVoices) return;
+    this.fire(name, c.currentTime + 0.005, o);
+  },
+  fire(name, t, o) {                           // schedule one effect at time t, through the mix table
+    this._mix = SFX_MIX[name] || 1;
+    try { SFX[name](this, t, o || {}); } finally { this._mix = 1; }
   }
 };
-function sfx(name) { Sound.play(name); }
+function sfx(name, o) { Sound.play(name, o); }
+/* Weapon voice for one volley: each weapon has its own sound, which fills out as it levels. */
+function weaponSfx(w, p) {
+  const id = w.apexId === 'retro' ? 'phage' : w.apexId === 'wake' ? 'flagella' : w.apexId === 'fungal' ? 'spore' : (w.apexId || w.id);
+  sfx('w_' + id, { lvl: w.level || 1, apex: !!w.apexId, x: p.x });
+}
 
+/* The SFX library. Every sound is built from the primitives above at play
+ * time — membranes pop, acid fizzes, cilia whoosh, flagella crack — and the
+ * melodic ones (pickups, kills, level-ups) are tuned to the music's chord, so
+ * a kill streak climbs the harmony instead of clashing with it.            */
+const SFX = {
+  // ---- weapons (o.lvl 1–8; o.apex once evolved) ----
+  w_cilia(S, t, o) { if (!S._ok('w_cilia', 0.07)) return; const L = o.lvl || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.12 });
+    S.nz(b, t, { dur: 0.16, peak: 0.06 + L * 0.006, f: 700, f1: 3800 + L * 300, q: 1.6, a: 0.02 });
+    S.osc(b, t, { type: 'triangle', f: 900, f1: 320, dur: 0.07, peak: 0.03 });
+    if (L >= 5) S.nz(b, t + 0.035, { dur: 0.12, peak: 0.045, f: 1400, f1: 6000, q: 2.2, a: 0.015 }); },
+  w_vacuole(S, t, o) { if (!S._ok('w_vacuole', 0.08)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.18 });
+    S.osc(b, t, { type: 'sine', f: 180, f1: 520, slide: 0.06, dur: 0.12, peak: 0.14 });
+    S.osc(b, t + 0.02, { type: 'sine', f: 620, f1: 260, dur: 0.1, peak: 0.05 });
+    S.nz(b, t, { dur: 0.08, peak: 0.035, type: 'lowpass', f: 900, q: 0.7 }); },
+  w_caustic(S, t, o) { const b = S.ev({ wet: 0.4 });
+    S.nz(b, t, { dur: 1.2, peak: 0.2, f: 300, f1: 2400, q: 0.8, a: 0.25 });
+    S.nz(b, t + 0.3, { dur: 1.4, peak: 0.07, type: 'highpass', f: 5000, q: 0.5, a: 0.2 });
+    S.osc(b, t, { type: 'sine', f: 70, f1: 38, dur: 0.9, peak: 0.28 }); },
+  w_mitosis() {}, w_swarm() {}, w_field() {}, w_vortex() {},          // continuous / spawn-driven: see clone, setLoop
+  w_spore(S, t, o) { if (!S._ok('w_spore', 0.1)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.1 });
+    S.nz(b, t, { dur: 0.12, peak: 0.06, type: 'lowpass', f: 1400, f1: 400, q: 0.8 });
+    S.osc(b, t, { type: 'sine', f: 240, f1: 160, dur: 0.08, peak: 0.045 }); },
+  w_phage(S, t, o) { if (!S._ok('w_phage', 0.06)) return; const L = o.lvl || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.15 });
+    S.osc(b, t, { type: 'sine', f: 1300 + L * 40, f1: 300, dur: 0.11, peak: 0.06, fm: [1.5, 2.2, 0.08] });
+    if (o.apex) S.osc(b, t + 0.03, { type: 'square', f: S.tone(L, 2), dur: 0.06, peak: 0.022, lp: [3000] }); },
+  w_flagella(S, t, o) { if (!S._ok('w_flagella', 0.08)) return; const L = o.lvl || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.18 });
+    S.nz(b, t, { dur: 0.05, peak: 0.14, type: 'highpass', f: 3000, q: 0.7, a: 0.001 });
+    S.nz(b, t + 0.01, { dur: 0.26, peak: 0.08 + L * 0.008, f: 2600, f1: 500, q: 1.4, a: 0.01 });
+    S.osc(b, t, { type: 'sawtooth', f: 520, f1: 90, dur: 0.16, peak: 0.045, lp: [1800, 400] });
+    if (o.apex) S.nz(b, t + 0.05, { dur: 0.7, peak: 0.06, f: 400, f1: 1800, q: 0.9, a: 0.2 }); },
+  w_trichocyst(S, t, o) { if (!S._ok('w_trichocyst', 0.05)) return; const L = o.lvl || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.08 });
+    S.nz(b, t, { dur: 0.03, peak: 0.06, type: 'highpass', f: 5000, q: 0.8, a: 0.001 });
+    S.osc(b, t, { type: 'triangle', f: 1800 + L * 60, f1: 2600, dur: 0.05, peak: 0.03 });
+    S.nz(b, t + 0.01, { dur: 0.09, peak: 0.025, f: 7000, f1: 3000, q: 2 }); },
+  w_evodart(S, t, o) { if (!S._ok('w_evodart', 0.06)) return; const L = o.lvl || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.12 });
+    S.nz(b, t, { dur: 0.08, peak: 0.07, f: 1200 + L * 250, f1: 3000 + L * 300, q: 4 });          // the venom spit climbs as it evolves
+    S.osc(b, t, { type: 'sine', f: S.tone(L, 1), f1: S.tone(L + 2, 1), dur: 0.09, peak: 0.045 }); },
+  w_mucus(S, t, o) { if (Math.random() < 0.5 || !S._ok('w_mucus', 0.3)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.3 });
+    S.osc(b, t, { type: 'sine', f: ar(160, 260), f1: ar(380, 560), slide: 0.07, dur: 0.09, peak: 0.045 }); },
+  splat(S, t, o) { if (!S._ok('splat', 0.09)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.2 });
+    S.nz(b, t, { dur: 0.22, peak: 0.1, type: 'lowpass', f: 1800, f1: 300, q: 1.2 });
+    S.osc(b, t, { type: 'sine', f: 140, f1: 60, dur: 0.16, peak: 0.1 });
+    for (let k = 0; k < 3; k++) S.osc(b, t + 0.05 + k * ar(0.03, 0.06), { type: 'sine', f: ar(500, 900), f1: ar(1200, 1800), dur: 0.05, peak: 0.025 }); },
+  sporeboom(S, t, o) { if (!S._ok('sporeboom', 0.06)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.25 });
+    S.osc(b, t, { type: 'sine', f: 160, f1: 42, dur: 0.28, peak: 0.22 });
+    S.nz(b, t, { dur: 0.3, peak: 0.13, type: 'lowpass', f: 2400, f1: 200, q: 0.9 });
+    S.nz(b, t + 0.02, { dur: 0.4, peak: 0.035, type: 'highpass', f: 6000, q: 0.6, a: 0.04 }); },
+  clone(S, t, o) { if (!S._ok('clone', 0.12)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.25 });
+    S.nz(b, t, { dur: 0.14, peak: 0.07, type: 'lowpass', f: 600, f1: 1800, q: 2 });
+    S.osc(b, t, { type: 'sine', f: S.tone(0, 1), f1: S.tone(0, 2), slide: 0.08, dur: 0.16, peak: 0.08 });
+    S.osc(b, t + 0.06, { type: 'sine', f: S.tone(2, 1), f1: S.tone(2, 2), slide: 0.08, dur: 0.16, peak: 0.065 }); },
+  clonepop(S, t, o) { if (!S._ok('clonepop', 0.1)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.2 });
+    S.osc(b, t, { type: 'sine', f: 900, f1: 120, dur: 0.18, peak: 0.1 }); S.nz(b, t, { dur: 0.12, peak: 0.07, f: 900, q: 1 }); },
+  zap(S, t, o) { if (!S._ok('zap', 0.12)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.1 });
+    S.osc(b, t, { type: 'sawtooth', f: ar(1800, 2600), f1: 400, dur: 0.06, peak: 0.025, lp: [5000] });
+    S.nz(b, t, { dur: 0.05, peak: 0.035, type: 'highpass', f: 4000 }); },
+  charm(S, t, o) { if (!S._ok('charm', 0.15)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.35 });
+    S.osc(b, t, { type: 'sine', f: S.tone(0, 2), f1: S.tone(4, 2), dur: 0.3, peak: 0.045, fm: [1.5, 3, 0.3] }); },
+  // ---- combat ----
+  hit(S, t, o) { if (!S._ok('hit', 0.035)) return; const b = S.ev({ pan: S.pan(o.x) });
+    S.nz(b, t, { dur: 0.05, peak: 0.045, f: ar(900, 1500), q: 1.4 });
+    S.osc(b, t, { type: 'sine', f: ar(220, 300), f1: 120, dur: 0.05, peak: 0.035 });
+    if (o.crit && S._ok('crit', 0.08)) { S.osc(b, t, { type: 'sine', f: S.tone(4, 2), dur: 0.18, peak: 0.045, fm: [3.5, 1.5, 0.15] });
+      S.nz(b, t, { dur: 0.06, peak: 0.04, type: 'highpass', f: 6000 }); } },
+  kill(S, t, o) { if (!S._ok('kill', 0.03)) return;
+    // a membrane pop tuned to the chord, climbing while the kill streak lasts
+    const n = S._bump('kill', 0.45), big = o.size || 1, b = S.ev({ pan: S.pan(o.x), wet: 0.12 }), f = S.tone(n % 9, 1);
+    S.osc(b, t, { type: 'sine', f: f * 2 / big, f1: f / (2 * big), dur: 0.12, peak: 0.095 });
+    S.osc(b, t, { type: 'triangle', f: f, dur: 0.09, peak: 0.03, fm: [2, 0.8, 0.06] });
+    S.nz(b, t, { dur: 0.07, peak: 0.04, f: 1100 / big, q: 0.9 }); },
+  killbig(S, t, o) { const b = S.ev({ pan: S.pan(o.x), wet: 0.35 });
+    S.osc(b, t, { type: 'sine', f: 110, f1: 36, dur: 0.5, peak: 0.3 });
+    S.nz(b, t, { dur: 0.5, peak: 0.18, type: 'lowpass', f: 3000, f1: 200, q: 1 });
+    for (let k = 0; k < 3; k++) S.osc(b, t + 0.04 + k * 0.05, { type: 'sine', f: S.tone(k, 2), dur: 0.6, peak: 0.05, fm: [3.01, 1.2, 0.4] }); },
+  hurt(S, t, o) { const b = S.ev({ wet: 0.15 });
+    S.osc(b, t, { type: 'sawtooth', f: 200, f1: 60, dur: 0.26, peak: 0.14, lp: [1400, 200, 2] });
+    S.osc(b, t, { type: 'sine', f: 90, f1: 40, dur: 0.22, peak: 0.24 });
+    S.nz(b, t, { dur: 0.18, peak: 0.1, f: 500, q: 0.8 }); },
+  shieldbreak(S, t, o) { const b = S.ev({ wet: 0.3 });
+    S.nz(b, t, { dur: 0.35, peak: 0.14, type: 'highpass', f: 3000, f1: 8000, q: 0.6 });
+    for (let k = 0; k < 5; k++) S.osc(b, t + k * 0.02, { type: 'sine', f: ar(2000, 4200), dur: 0.25, peak: 0.028, fm: [2.76, 2, 0.2] }); },
+  dodge(S, t, o) { if (!S._ok('dodge', 0.15)) return; S.nz(S.ev({}), t, { dur: 0.16, peak: 0.07, f: 600, f1: 4000, q: 1.5, a: 0.03 }); },
+  necrosis(S, t, o) { if (!S._ok('necrosis', 0.15)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.3 });
+    S.nz(b, t, { dur: 0.4, peak: 0.14, type: 'lowpass', f: 2600, f1: 260, q: 2 });
+    S.osc(b, t, { type: 'sine', f: 120, f1: 45, dur: 0.35, peak: 0.22 });
+    S.nz(b, t + 0.05, { dur: 0.6, peak: 0.045, type: 'highpass', f: 5000, a: 0.08 }); },
+  shatter(S, t, o) { if (!S._ok('shatter', 0.1)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.25 });
+    S.nz(b, t, { dur: 0.2, peak: 0.1, type: 'highpass', f: 4500, q: 0.7 });
+    for (let k = 0; k < 4; k++) S.osc(b, t + k * 0.015, { type: 'sine', f: ar(2400, 5200), dur: 0.2, peak: 0.03, fm: [2.4, 1.5, 0.12] }); },
+  hemorrhage(S, t, o) { if (!S._ok('hemorrhage', 0.12)) return; const b = S.ev({ pan: S.pan(o.x), wet: 0.15 });
+    S.nz(b, t, { dur: 0.2, peak: 0.1, type: 'lowpass', f: 900, f1: 250, q: 3 });
+    S.osc(b, t, { type: 'sine', f: 300, f1: 90, dur: 0.15, peak: 0.07 }); },
+  // ---- pickups & power-ups ----
+  xp(S, t, o) { if (!S._ok('xp', 0.022)) return;      // biomatter "gem chime" that climbs the chord as you keep eating
+    const n = S._bump('xp', 0.5);
+    S.osc(S.ev({ wet: 0.12 }), t, { type: 'sine', f: S.tone(Math.min(n, 11), 2), dur: 0.09, peak: 0.04, fm: [4, 0.6, 0.05] }); },
+  coin(S, t, o) { if (!S._ok('coin', 0.035)) return; const b = S.ev({ wet: 0.15 });
+    S.osc(b, t, { type: 'square', f: 1320, dur: 0.05, peak: 0.025, lp: [5000] });
+    S.osc(b, t + 0.05, { type: 'square', f: 1980, dur: 0.14, peak: 0.025, lp: [6000] });
+    S.osc(b, t, { type: 'sine', f: 2640, dur: 0.2, peak: 0.018, fm: [3.5, 1, 0.1] }); },
+  heal(S, t, o) { const b = S.ev({ wet: 0.35 });
+    for (let k = 0; k < 4; k++) S.osc(b, t + k * 0.06, { type: 'sine', f: S.tone(k, 1), dur: 0.5, peak: 0.055, a: 0.03 });
+    S.nz(b, t, { dur: 0.5, peak: 0.025, f: 2000, f1: 6000, q: 2, a: 0.1 }); },
+  chest(S, t, o) { const b = S.ev({ wet: 0.4 });
+    S.nz(b, t, { dur: 0.3, peak: 0.05, f: 800, f1: 5000, q: 2, a: 0.15 });
+    for (let k = 0; k < 7; k++) S.osc(b, t + 0.12 + k * 0.045, { type: 'sine', f: S.tone(k, 2), dur: 0.5, peak: 0.045, fm: [3.5, 1.4, 0.3] }); },
+  radical(S, t, o) { if (!S._ok('radical', 0.1)) return; const b = S.ev({ wet: 0.2 });
+    S.osc(b, t, { type: 'sawtooth', f: 900, f1: 180, dur: 0.2, peak: 0.05, lp: [3000, 600, 6] });
+    S.osc(b, t, { type: 'square', f: 903, f1: 170, dur: 0.2, peak: 0.025, lp: [2000] }); },
+  magnet(S, t, o) { const b = S.ev({ wet: 0.3 });
+    S.osc(b, t, { type: 'sine', f: 200, f1: 1600, dur: 0.6, peak: 0.07, fm: [0.5, 4, 0.6] });
+    S.nz(b, t, { dur: 0.6, peak: 0.05, f: 300, f1: 3000, q: 3, a: 0.3 }); },
+  freeze(S, t, o) { const b = S.ev({ wet: 0.5 });
+    S.nz(b, t, { dur: 0.8, peak: 0.1, type: 'highpass', f: 6000, f1: 2000, q: 0.5 });
+    for (let k = 0; k < 6; k++) S.osc(b, t + k * 0.04, { type: 'sine', f: ar(1800, 3600), dur: 0.6, peak: 0.025, fm: [2.76, 1.6, 0.4] }); },
+  bomb(S, t, o) { const b = S.ev({ wet: 0.45 });
+    S.osc(b, t, { type: 'sine', f: 90, f1: 28, dur: 1.2, peak: 0.42 });
+    S.nz(b, t, { dur: 1.2, peak: 0.26, type: 'lowpass', f: 3000, f1: 120, q: 0.8 });
+    S.nz(b, t, { dur: 0.08, peak: 0.2, type: 'highpass', f: 2000 }); },
+  powerup(S, t, o) { const b = S.ev({ wet: 0.3 });
+    S.osc(b, t, { type: 'sawtooth', f: 220, f1: 880, dur: 0.35, peak: 0.05, lp: [800, 5000, 4] });
+    for (let k = 0; k < 3; k++) S.osc(b, t + 0.1 + k * 0.05, { type: 'triangle', f: S.tone(k * 2, 2), dur: 0.25, peak: 0.045 }); },
+  boost(S, t, o) { const b = S.ev({ wet: 0.3 });
+    S.nz(b, t, { dur: 0.4, peak: 0.07, f: 400, f1: 3000, q: 2, a: 0.2 });
+    S.osc(b, t, { type: 'sine', f: S.tone(0, 1), f1: S.tone(0, 2), dur: 0.35, peak: 0.07 }); },
+  // ---- growth & evolution ----
+  level(S, t, o) { const b = S.ev({ wet: 0.4 });       // a level is ready: rising glassy arpeggio
+    for (let k = 0; k < 5; k++) S.osc(b, t + k * 0.055, { type: 'sine', f: S.tone(k, 1), dur: 0.35, peak: 0.06, fm: [2, 0.8, 0.2] });
+    S.nz(b, t, { dur: 0.35, peak: 0.035, f: 1000, f1: 7000, q: 2, a: 0.25 }); },
+  evolve(S, t, o) {                                    // a choice is spliced in: DNA "zip", then a chord blooms
+    const big = o.kind === 'weapon-new' ? 1.4 : 1, b = S.ev({ wet: 0.45 });
+    S.osc(b, t, { type: 'sawtooth', f: 300, f1: 2400, slide: 0.2, dur: 0.22, peak: 0.035, lp: [1200, 8000, 6] });
+    for (let k = 0; k < 3; k++) S.osc(b, t + 0.12, { type: 'sawtooth', f: S.tone(k, 1), det: (k - 1) * 9, dur: 0.7 * big, peak: 0.03, a: 0.04, lp: [900, 3500] });
+    S.osc(b, t + 0.12, { type: 'sine', f: S.tone(0, -1), dur: 0.6, peak: 0.1 });
+    S.osc(b, t + 0.2, { type: 'sine', f: S.tone(4, 2), dur: 0.8, peak: 0.035, fm: [3.5, 1.2, 0.5] }); },
+  apexOffer(S, t, o) { const b = S.ev({ wet: 0.6 });  // the apex screen opens: a slow, ominous swell
+    S.nz(b, t, { dur: 1.6, peak: 0.1, f: 200, f1: 3000, q: 1.2, a: 1.2 });
+    S.osc(b, t, { type: 'sawtooth', f: mtof(S.chord[0] - 12), dur: 1.8, peak: 0.06, a: 1.0, lp: [300, 2400, 3] }); },
+  apexEvolve(S, t, o) {                                // evolution: impact, choir chord, bell cascade
+    const b = S.ev({ wet: 0.55 }), dry = S.ev({ wet: 0.2 });
+    S.osc(dry, t, { type: 'sine', f: 120, f1: 30, dur: 1.4, peak: 0.45 });
+    S.nz(dry, t, { dur: 1.0, peak: 0.26, type: 'lowpass', f: 5000, f1: 150, q: 0.7 });
+    for (let k = 0; k < 4; k++) for (const d of [-12, 0, 12]) S.osc(b, t + 0.05, { type: 'sawtooth', f: S.tone(k, 0), det: d, dur: 2.4, peak: 0.02, a: 0.25, lp: [600, 4000, 1.5] });
+    for (let k = 0; k < 8; k++) S.osc(b, t + 0.25 + k * 0.07, { type: 'sine', f: S.tone(k, 2), dur: 1.2, peak: 0.045, fm: [3.5, 1.5, 0.8] }); },
+  stage(S, t, o) {                                     // the organism reaches a new evolutionary stage
+    const b = S.ev({ wet: 0.6 });
+    S.nz(b, t, { dur: 1.0, peak: 0.07, f: 300, f1: 6000, q: 1.5, a: 0.8 });
+    for (let k = 0; k < 6; k++) S.osc(b, t + 0.6 + k * 0.06, { type: 'sine', f: S.tone(k, 1 + (k >> 2)), dur: 1.4, peak: 0.045, fm: [3.5, 1.2, 0.9] }); },
+  mutation(S, t, o) { const b = S.ev({ wet: 0.5 });   // eerie, warbling: something is changing
+    S.osc(b, t, { type: 'sine', f: S.tone(0, 1), dur: 0.9, peak: 0.07, fm: [1.414, 3, 0.9] });
+    S.osc(b, t + 0.1, { type: 'triangle', f: S.tone(1, 1) * 1.06, f1: S.tone(1, 1), dur: 0.8, peak: 0.045 });
+    S.nz(b, t, { dur: 0.8, peak: 0.045, f: 400, f1: 2400, q: 6, a: 0.3 }); },
+  mitosis(S, t, o) { const b = S.ev({ wet: 0.35 });   // wet cell division: squelch, then the pair in harmony
+    S.nz(b, t, { dur: 0.25, peak: 0.1, type: 'lowpass', f: 400, f1: 1600, q: 4 });
+    S.osc(b, t + 0.08, { type: 'sine', f: S.tone(0, 1), f1: S.tone(0, 2), slide: 0.12, dur: 0.3, peak: 0.09 });
+    S.osc(b, t + 0.12, { type: 'sine', f: S.tone(2, 1), f1: S.tone(2, 2), slide: 0.12, dur: 0.3, peak: 0.07 }); },
+  objective(S, t, o) { const b = S.ev({ wet: 0.45 });
+    [0, 1, 2, 4].forEach((k, i) => S.osc(b, t + i * 0.08, { type: 'triangle', f: S.tone(k, 1), dur: 0.4, peak: 0.07 }));
+    S.osc(b, t + 0.32, { type: 'sine', f: S.tone(0, 2), dur: 0.9, peak: 0.05, fm: [3.5, 1, 0.6] }); },
+  boss(S, t, o) { const b = S.ev({ wet: 0.5 });       // a deep organic horn over a rumble
+    for (const d of [-8, 0, 8]) S.osc(b, t, { type: 'sawtooth', f: 55, det: d, dur: 2.0, peak: 0.07, a: 0.15, lp: [120, 900, 4] });
+    S.osc(b, t, { type: 'sine', f: 41, dur: 2.0, peak: 0.28, a: 0.05 });
+    S.nz(b, t, { dur: 1.8, peak: 0.1, type: 'lowpass', f: 300, f1: 80, q: 0.6, a: 0.2 }); },
+  bossdown(S, t, o) { SFX.bomb(S, t, o); SFX.apexEvolve(S, t + 0.15, o); },
+  apex(S, t, o) { SFX.apexEvolve(S, t, o); },        // legacy name (legendary chest, power-ups)
+  ui(S, t, o) { if (!S._ok('ui', 0.04)) return; S.osc(S.ev({}), t, { type: 'sine', f: 700, f1: 1100, dur: 0.05, peak: 0.045 }); },
+  shoot(S, t, o) { SFX.w_trichocyst(S, t, o); }
+};
+/* Mix levels, balanced against the score by rendering every effect offline:
+ * fast weapon voices sit just under the music, milestones ride over it.     */
+const SFX_MIX = { w_cilia: 2.8, w_trichocyst: 1.2, w_spore: 1.6, w_phage: 1.5, w_evodart: 1.7, w_mucus: 1.6, zap: 1.5, charm: 1.8,
+  clone: 1.3, hit: 1.2, hemorrhage: 1.3, xp: 1.5, coin: 1.6, radical: 1.3, dodge: 4, magnet: 1.5, powerup: 1.6, boost: 1.5,
+  chest: 1.6, mutation: 1.6, objective: 1.6, mitosis: 1.4, level: 2, evolve: 1.7, stage: 2.2, apexOffer: 2.2 };
+const SFX_PRIORITY = { hurt: 1, level: 1, evolve: 1, apexOffer: 1, apexEvolve: 1, apex: 1, stage: 1, boss: 1, bossdown: 1, chest: 1,
+  objective: 1, mutation: 1, ui: 1, mitosis: 1, shieldbreak: 1, bomb: 1, freeze: 1, magnet: 1, heal: 1, powerup: 1, killbig: 1, w_caustic: 1 };
 /* ---- Visual intensity (accessibility) ----------------------------------- *
  * One slider damps the things that actually strobe: full-screen flashes,     *
  * weapon/impact effects, particle bursts and screen shake.                   *
@@ -1902,13 +2171,12 @@ const FX = {
 };
 
 /* ======================================================================== *
- *  SECTION 8c — CHIPTUNE MUSIC SEQUENCER                                     *
- *  A live 8-bit jam: square-wave bass, bubbly triangle arpeggios, a pulse    *
- *  lead melody and noise drums, scheduled on the Web Audio clock with a      *
- *  lookahead timer. Loops a 4-bar Am-F-C-G progression; boss fights bump the *
- *  intensity (double-time hats, octave-doubled lead). Shares Sound.master so  *
- *  the one volume slider rules everything; runs through a gentle lowpass so   *
- *  the square waves never get harsh. Zero audio files — all synthesised.     *
+ *  SECTION 8c — ADAPTIVE MUSIC SEQUENCER                                     *
+ *  Scheduled on the Web Audio clock with a lookahead timer. Instruments:     *
+ *  detuned-saw pads, squelchy filtered bass with a sine sub, FM bubble      *
+ *  arpeggios, a two-oscillator lead with vibrato, FM bells, and synthesised *
+ *  drums from one shared noise buffer. Layers enter as the organism evolves *
+ *  (see the adaptive-score notes above the Music object).                  *
  * ======================================================================== */
 function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 /* ======================================================================== *
@@ -2031,11 +2299,36 @@ const MUSIC_TRACKS = [
       [48, 71, 6], [56, 67, 4], [60, 64, 4],
     ] },
 ];
+/* ---- The adaptive score -------------------------------------------------- *
+ * The music evolves with the organism. evoTier() (0–4) decides which layers
+ * play, and each new stage lands on a bar line with a riser and a crash:
+ *   0 Protocell   — warm pad, sub-bass pulse, drifting bubbles; heard as if
+ *                   through a membrane (a low lowpass on the whole score)
+ *   1 Motile      — kick + hats, the full bass line, FM "bubble" arpeggio
+ *   2 Armed       — snare/clap, the lead melody, phrase-end drum fills
+ *   3 Complex     — counter-melody bells; answer phrases climb an octave
+ *   4 Apex        — octave-doubled lead, open hats, the filter fully open
+ * Every 4th phrase from stage 2 is a breakdown (drums drop, then a riser
+ * and a crash). Boss fights force everything on. Danger adds a tension
+ * pulse, low health adds a heartbeat and closes the filter, and choice and
+ * pause screens muffle the score. Bass and pads duck under every kick.    */
+const STAGE_NAMES = ['Protocell', 'Motile Cell', 'Armed Specialist', 'Complex Organism', 'Apex Lifeform'];
+function evoTier() {
+  const p = game.player; if (!p) return 0;
+  const lvl = p.level || 1, apexN = (p.weapons || []).filter(w => w.apexId).length;
+  let t = lvl >= 22 ? 4 : lvl >= 14 ? 3 : lvl >= 8 ? 2 : lvl >= 3 ? 1 : 0;
+  if (game.mode === 'swarm') { const n = 1 + (game.swarm ? game.swarm.length : 0); t = Math.max(t, n >= 20 ? 4 : n >= 12 ? 3 : n >= 6 ? 2 : n >= 3 ? 1 : 0); }
+  if (apexN >= 1) t = Math.max(t, 3);
+  if (apexN >= 2) t = 4;
+  return t;
+}
 const Music = {
-  on: true, vol: 0.5, gain: null, lp: null, timer: null, playing: false,
-  step: 0, nextTime: 0, bpm: 134, schedAhead: 0.18, intensity: 0, _leadAt: null,
+  on: true, vol: 0.5, playing: false, timer: null,
+  step: 0, nextTime: 0, bpm: 134, schedAhead: 0.2, intensity: 0, _leadAt: null, _counter: null,
   tracks: MUSIC_TRACKS, trackIndex: 0, _restoreTrack: null,
   pinnedTrack: null,                                          // null = shuffle a fresh track per run; index = always this one
+  tier: 0, _wantTier: 0, phrase: 0, danger: 0, lowHp: false, menu: true, _crash: false, _uT: 0,
+  gain: null, tone: null, drums: null, inst: null, duck: null,
   get cur() { return this.tracks[this.trackIndex] || this.tracks[0]; },
   get bossTrack() { const i = this.tracks.findIndex(t => t.name === 'Apex Bloom'); return i < 0 ? this.tracks.length - 1 : i; },
   init() {
@@ -2047,90 +2340,201 @@ const Music = {
   shuffle() { this.pinnedTrack = null; this._save(); this.randomTrack(); },
   _bus() {
     const c = Sound.ctx; if (!c || this.gain) return;
-    this.lp = c.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.frequency.value = 3600; this.lp.Q.value = 0.4;
-    this.gain = c.createGain(); this.gain.gain.value = this.vol;
-    this.gain.connect(this.lp); this.lp.connect(Sound.master);
+    this.gain = c.createGain(); this.gain.gain.value = this.vol; this.gain.connect(Sound.comp);
+    this.tone = c.createBiquadFilter(); this.tone.type = 'lowpass'; this.tone.frequency.value = 1300; this.tone.Q.value = 0.5; this.tone.connect(this.gain);
+    this.drums = c.createGain(); this.drums.gain.value = 0.8; this.drums.connect(this.tone);
+    this.duck = c.createGain(); this.duck.connect(this.tone);           // sidechain: kicks pull this down
+    this.inst = c.createGain(); this.inst.connect(this.duck);
     this.setTrack(this.trackIndex);
   },
-  voice(midi, dur, type, peak, time, detune) {
-    const c = Sound.ctx; if (!c) return;
-    const o = c.createOscillator(); o.type = type; o.frequency.value = mtof(midi); if (detune) o.detune.value = detune;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, time); g.gain.exponentialRampToValueAtTime(peak, time + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-    o.connect(g); g.connect(this.gain); o.start(time); o.stop(time + dur + 0.03);
+  // ---- instruments ----
+  pad(notes, t, dur, pk, bright) {           // detuned saw choir, slow filter swell
+    const c = Sound.ctx, f = c.createBiquadFilter(), g = c.createGain(), s = c.createGain();
+    f.type = 'lowpass'; f.Q.value = 0.8; f.frequency.setValueAtTime(420, t); f.frequency.linearRampToValueAtTime(bright, t + dur * 0.5); f.frequency.linearRampToValueAtTime(520, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(pk, t + Math.min(0.5, dur * 0.3)); g.gain.setValueAtTime(pk, t + dur * 0.7); g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.4);
+    f.connect(g); g.connect(this.inst); s.gain.value = 0.5; g.connect(s); s.connect(Sound.revSend);
+    for (const m of notes) for (const d of [-9, 8]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = d; o.connect(f); o.start(t); o.stop(t + dur + 0.5); }
   },
-  drum(kind, time) {
-    const c = Sound.ctx; if (!c) return;
+  bass(m, t, dur, pk, q) {                   // squelchy filtered saw over a sine sub
+    const c = Sound.ctx, f = c.createBiquadFilter(), g = c.createGain(), sg = c.createGain();
+    f.type = 'lowpass'; f.Q.value = q; f.frequency.setValueAtTime(180, t); f.frequency.exponentialRampToValueAtTime(260 + q * 150, t + 0.012); f.frequency.exponentialRampToValueAtTime(170, t + Math.max(0.05, dur));
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(pk, t + 0.008); g.gain.setTargetAtTime(0.0001, t + dur * 0.8, 0.04);
+    const o = c.createOscillator(); o.type = this.cur.bassWave === 'triangle' ? 'triangle' : 'sawtooth'; o.frequency.value = mtof(m);
+    const sub = c.createOscillator(); sub.type = 'sine'; sub.frequency.value = mtof(m - 12); sg.gain.value = 0.8;
+    o.connect(f); f.connect(g); sub.connect(sg); sg.connect(g); g.connect(this.inst);
+    o.start(t); sub.start(t); o.stop(t + dur + 0.3); sub.stop(t + dur + 0.3);
+  },
+  pluck(m, t, dur, pk, bright) {             // FM bubble: a glassy, cellular arpeggio voice
+    const c = Sound.ctx, f0 = mtof(m), o = c.createOscillator(), mo = c.createOscillator(), mg = c.createGain(), g = c.createGain(), s = c.createGain();
+    o.frequency.value = f0; mo.frequency.value = f0 * 2;
+    mg.gain.setValueAtTime(f0 * bright, t); mg.gain.exponentialRampToValueAtTime(f0 * 0.05, t + 0.18);
+    mo.connect(mg); mg.connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(pk, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.inst); s.gain.value = 0.25; g.connect(s); s.connect(Sound.delaySend);
+    o.start(t); mo.start(t); o.stop(t + dur + 0.05); mo.stop(t + dur + 0.05);
+  },
+  lead(m, t, dur, pk, w1, w2) {              // two detuned oscillators, delayed vibrato, echo + hall
+    const c = Sound.ctx, f = c.createBiquadFilter(), g = c.createGain(), vib = c.createOscillator(), vg = c.createGain(), ds = c.createGain(), rs = c.createGain();
+    f.type = 'lowpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(1200, t); f.frequency.exponentialRampToValueAtTime(3600, t + 0.03); f.frequency.exponentialRampToValueAtTime(1800, t + dur + 0.05);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(pk, t + 0.012); g.gain.setValueAtTime(pk * 0.8, t + dur * 0.85); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.08);
+    vib.frequency.value = 5.4; vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(dur > 0.3 ? 14 : 0, t + Math.min(dur, 0.35)); vib.connect(vg);
+    for (const [w, d] of [[w1, -6], [w2, 7]]) { const o = c.createOscillator(); o.type = w; o.frequency.value = mtof(m); o.detune.value = d; vg.connect(o.detune); o.connect(f); o.start(t); o.stop(t + dur + 0.12); }
+    vib.start(t); vib.stop(t + dur + 0.12);
+    f.connect(g); g.connect(this.inst);
+    ds.gain.value = 0.35; g.connect(ds); ds.connect(Sound.delaySend);
+    rs.gain.value = 0.3; g.connect(rs); rs.connect(Sound.revSend);
+  },
+  bell(m, t, dur, pk) {                      // FM bell (3.5:1) — the counter-melody and stage chimes
+    const c = Sound.ctx, f0 = mtof(m), o = c.createOscillator(), mo = c.createOscillator(), mg = c.createGain(), g = c.createGain(), s = c.createGain();
+    o.frequency.value = f0; mo.frequency.value = f0 * 3.5;
+    mg.gain.setValueAtTime(f0 * 1.8, t); mg.gain.exponentialRampToValueAtTime(f0 * 0.02, t + dur);
+    mo.connect(mg); mg.connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(pk, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.inst); s.gain.value = 0.55; g.connect(s); s.connect(Sound.revSend);
+    o.start(t); mo.start(t); o.stop(t + dur + 0.05); mo.stop(t + dur + 0.05);
+  },
+  drum(kind, t, v = 1) {
+    const c = Sound.ctx, S = Sound, D = this.drums;
     if (kind === 'kick') {
-      const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(150, time); o.frequency.exponentialRampToValueAtTime(48, time + 0.11);
-      const g = c.createGain(); g.gain.setValueAtTime(0.0001, time); g.gain.exponentialRampToValueAtTime(0.6, time + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, time + 0.16);
-      o.connect(g); g.connect(this.gain); o.start(time); o.stop(time + 0.18);
+      const o = c.createOscillator(), g = c.createGain();
+      o.frequency.setValueAtTime(165, t); o.frequency.exponentialRampToValueAtTime(46, t + 0.1);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.8 * v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      o.connect(g); g.connect(D); o.start(t); o.stop(t + 0.3);
+      S.nz(D, t, { dur: 0.012, peak: 0.1 * v, type: 'highpass', f: 2500, nc: 1 });
+      this.duck.gain.cancelScheduledValues(t); this.duck.gain.setValueAtTime(0.45, t); this.duck.gain.linearRampToValueAtTime(1, t + 0.2);
+    } else if (kind === 'snare') {
+      S.nz(D, t, { dur: 0.18, peak: 0.22 * v, f: 1900, q: 0.7, nc: 1 });
+      S.osc(D, t, { type: 'triangle', f: 200, f1: 150, dur: 0.09, peak: 0.14 * v, nc: 1 });
+      S.nz(S.revSend, t, { dur: 0.2, peak: 0.07 * v, f: 1900, q: 0.7, nc: 1 });
+    } else if (kind === 'clap') {
+      for (let k = 0; k < 3; k++) S.nz(D, t + k * 0.011, { dur: k === 2 ? 0.16 : 0.02, peak: 0.16 * v, f: 1300, q: 1.1, a: 0.001, nc: 1 });
+      S.nz(S.revSend, t, { dur: 0.25, peak: 0.07 * v, f: 1300, q: 1, nc: 1 });
+    } else if (kind === 'hat') S.nz(D, t, { dur: 0.035, peak: 0.06 * v, type: 'highpass', f: 8200, q: 0.7, a: 0.001, nc: 1 });
+    else if (kind === 'ohat') S.nz(D, t, { dur: 0.2, peak: 0.05 * v, type: 'highpass', f: 7000, q: 0.6, a: 0.002, nc: 1 });
+    else if (kind === 'shaker') S.nz(D, t, { dur: 0.06, peak: 0.035 * v, f: 6500, q: 1.5, a: 0.02, nc: 1 });
+    else if (kind === 'crash') { S.nz(D, t, { dur: 1.8, peak: 0.1 * v, type: 'highpass', f: 4200, q: 0.5, a: 0.002, nc: 1 });
+      S.nz(S.revSend, t, { dur: 1.6, peak: 0.07 * v, type: 'highpass', f: 3000, nc: 1 }); }
+    else if (kind === 'tom') S.osc(D, t, { type: 'sine', f: 140 * v, f1: 80 * v, dur: 0.22, peak: 0.26, nc: 1 });
+    else if (kind === 'bubble') S.osc(D, t, { type: 'sine', f: ar(260, 760), f1: ar(700, 1600), slide: 0.06, dur: 0.07, peak: 0.06 * v, nc: 1 });
+    else if (kind === 'heart') S.osc(D, t, { type: 'sine', f: 70 * v, f1: 40, dur: 0.16, peak: 0.42, nc: 1 });
+    else if (kind === 'riser') S.nz(D, t, { dur: v, peak: 0.08, f: 300, f1: 7000, q: 1.6, a: v * 0.9, nc: 1 });
+  },
+  _groove(feel, b, time, T, full) {
+    const D = (k, v) => this.drum(k, time, v);
+    const back = T >= 2 ? (feel === 'funk' || T >= 4 ? 'clap' : 'snare') : null;
+    if (feel === 'half') {
+      if (b === 0) D('kick'); if (b === 10 && T >= 3) D('kick', 0.7); if (b === 8 && back) D(back);
+      if (b % 4 === 2) D('hat'); if (full && b % 2 === 1) D('shaker');
+    } else if (feel === 'drive') {
+      if (b % 4 === 0) D('kick'); if ((b === 4 || b === 12) && back) D(back);
+      if (T >= 2 || b % 2 === 0) D('hat', b % 4 === 2 ? 1 : 0.7); if (full && b % 4 === 2) D('ohat');
+    } else if (feel === 'funk') {
+      if (b === 0 || b === 6 || b === 10) D('kick'); if ((b === 4 || b === 12) && back) D(back);
+      if (b % 2 === 0 || b === 7 || b === 15) D('hat', b % 4 === 0 ? 1 : 0.6); if (full && b === 14) D('ohat');
     } else {
-      const isS = kind === 'snare', len = isS ? 0.14 : 0.035;
-      const n = Math.max(1, Math.floor(c.sampleRate * len)), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
-      const s = c.createBufferSource(); s.buffer = buf;
-      const f = c.createBiquadFilter(); f.type = isS ? 'bandpass' : 'highpass'; f.frequency.value = isS ? 1900 : 7000; f.Q.value = isS ? 1.2 : 0.7;
-      const g = c.createGain(); g.gain.setValueAtTime(0.0001, time); g.gain.exponentialRampToValueAtTime(isS ? 0.2 : 0.06, time + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, time + len);
-      s.connect(f); f.connect(g); g.connect(this.gain); s.start(time); s.stop(time + len + 0.02);
+      if (b === 0 || b === 8) D('kick'); if ((b === 4 || b === 12) && back) D(back);
+      if (b % 2 === 0) D('hat'); if (full && b % 4 === 2) D('ohat');
     }
   },
   _tick(s, time) {
-    const t = this.cur, bar = (s / 16) | 0, b = s % 16, six = (60 / this.bpm) / 4;
+    const t = this.cur, bar = (s / 16) | 0, b = s % 16, six = (60 / this.bpm) / 4, beat = six * 4;
+    if (b === 0 && this._wantTier > this.tier) { this.tier = this._wantTier; this._crash = true; }   // stages land on a bar line
     const root = t.roots[bar], triad = t.triads[bar], feel = t.feel || 'four';
-    const bassW = t.bassWave || 'square', arpW = t.arpWave || 'triangle', leadW = t.leadWave || 'square';
-    const bassW2 = bassW === 'square' ? 'triangle' : bassW;
-    // bass — syncopated root/fifth
-    if (b === 0 || b === 6) this.voice(root, six * 2.2, bassW, 0.16, time, 4);
-    else if (b === 8) this.voice(root + 7, six * 1.6, bassW, 0.14, time);
-    else if (b === 10 || b === 14) this.voice(root + (b === 14 ? 12 : 0), six * 1.4, bassW2, 0.12, time);
-    // arp — bubbly every 16th
-    this.voice(triad[b % 3] + (b % 6 < 3 ? 0 : 12), six * 0.9, arpW, 0.05, time);
-    // drums — per-track groove
-    if (feel === 'half') {
-      if (b === 0) this.drum('kick', time);
-      if (b === 8) this.drum('snare', time);
-      if (b % 4 === 2) this.drum('hat', time);
-    } else if (feel === 'drive') {
-      if (b % 4 === 0) this.drum('kick', time);
-      if (b === 4 || b === 12) this.drum('snare', time);
-      this.drum('hat', time);                              // hats on every 16th
-    } else if (feel === 'funk') {
-      if (b === 0 || b === 6 || b === 10) this.drum('kick', time);
-      if (b === 4 || b === 12) this.drum('snare', time);
-      if (b % 2 === 0 || b === 7 || b === 15) this.drum('hat', time);
-    } else {                                                // 'four' — the classic groove
-      if (b === 0 || b === 8) this.drum('kick', time);
-      if (b === 4 || b === 12) this.drum('snare', time);
-      if (b % 2 === 0) this.drum('hat', time);
+    const boss = this.intensity > 0, T = boss ? 4 : (this.menu ? 3 : this.tier), full = T >= 4;
+    const soft = t.leadWave === 'triangle';
+    const breakdown = T >= 2 && !boss && this.phrase % 4 === 3 && bar < 2;
+    if (b === 0) {
+      Sound.chord = triad;
+      this.pad(triad, time, beat * 4, T === 0 ? 0.05 : 0.034, 1300 + T * 500);
+      if (this._crash || (breakdown === false && this.phrase % 4 === 0 && bar === 0 && this.phrase > 0 && T >= 2)) { this.drum('crash', time); this._crash = false; }
+      if (T >= 2 && !boss && this.phrase % 4 === 3 && bar === 1) this.drum('riser', time, beat * 4 * 0.95);
+      if (T >= 2 && !boss && this.phrase % 4 === 3 && bar === 2) this.drum('crash', time);
     }
-    if (this.intensity > 0) { if (b % 2 === 1) this.drum('hat', time); if (b === 4 || b === 12) this.drum('kick', time); }
+    // bass
+    const q = t.bassWave === 'triangle' ? 2 : 7;
+    if (T === 0) { if (b === 0) this.bass(root, time, beat * 2, 0.17, 1); if (b === 8) this.bass(root, time, beat * 1.5, 0.11, 1); }
+    else {
+      if (b === 0 || b === 6) this.bass(root, time, six * 2.2, 0.19, q);
+      else if (b === 8) this.bass(root + 7, time, six * 1.6, 0.15, q);
+      else if (b === 10 || b === 14) this.bass(root + (b === 14 ? 12 : 0), time, six * 1.4, 0.13, q);
+      if (full && (b === 3 || b === 11)) this.bass(root + 12, time, six * 0.8, 0.08, q);
+    }
+    // arpeggio
+    if (T >= 1 && (T >= 2 || b % 2 === 0)) this.pluck(triad[b % 3] + (b % 6 < 3 ? 12 : 24), time, six * 1.6, T >= 3 ? 0.05 : 0.04, 1 + T * 0.6);
+    // primordial texture
+    if (T <= 1 && Math.random() < (T === 0 ? 0.35 : 0.16)) this.drum('bubble', time + Math.random() * six * 0.3, T === 0 ? 1 : 0.6);
+    // drums
+    if (T >= 1 && !breakdown) this._groove(feel, b, time, T, full);
+    if (breakdown && b === 0) this.drum('kick', time, 0.7);
+    if (T >= 2 && !breakdown && bar === 3 && b >= 12 && (full || this.phrase % 2 === 1)) this.drum(b % 2 ? 'tom' : 'snare', time, b % 2 ? 1 + (15 - b) * 0.15 : 0.6);
     // lead melody
     const ld = this._leadAt[s];
-    if (ld) { this.voice(ld[0], six * ld[1] * 0.95, leadW, this.intensity > 0 ? 0.15 : 0.1, time, 6);
-      if (this.intensity > 0) this.voice(ld[0] + 12, six * ld[1] * 0.9, leadW, 0.05, time, -6); }
+    if (T >= 2 && ld) {
+      const up = (T >= 3 && this.phrase % 2 === 1) ? 12 : 0;
+      const w1 = soft ? 'triangle' : 'sawtooth', w2 = soft ? 'sine' : 'square';
+      this.lead(ld[0] + up, time, six * ld[1] * 0.95, boss ? 0.075 : 0.055, w1, w2);
+      if (full) this.lead(ld[0] + up - 12, time, six * ld[1] * 0.9, 0.03, w2, w2);
+    }
+    // counter-melody
+    if (T >= 3) { const cm = this._counter[s]; if (cm != null) this.bell(cm, time, beat * 1.2, 0.035); }
+    // tension & heartbeat
+    if (this.danger > 0.6 && T >= 1 && b % 2 === 1) this.drum('hat', time, 0.45);
+    if (this.lowHp && (b === 0 || b === 3 || b === 8 || b === 11)) this.drum('heart', time, (b === 3 || b === 11) ? 0.8 : 1);
   },
   _scheduler() {
     const c = Sound.ctx; if (!c || !this.playing) return;
     while (this.nextTime < c.currentTime + this.schedAhead) {
-      this._tick(this.step % 64, this.nextTime);
+      const s = this.step % 64;
+      if (s === 0 && this.step > 0) this.phrase++;
+      this._tick(s, this.nextTime);
       this.nextTime += (60 / this.bpm) / 4;
       this.step++;
     }
   },
+  /* Called every frame: read the organism and the danger, steer the mix. */
+  update(dt) {
+    if (!this.playing || !Sound.ctx || !this.gain) return;
+    this._uT -= dt; if (this._uT > 0) return; this._uT = 0.25;
+    const st = game.state, t = Sound.ctx.currentTime, p = game.player;
+    this.menu = st === 'menu' || !p;
+    if (!this.menu) {
+      const want = evoTier();
+      if (want > this.tier && want !== this._wantTier) { this._wantTier = want; this.drum('riser', t, Math.max(0.6, this._toNextBar())); }
+      else if (want < this.tier) { this.tier = this._wantTier = want; }
+      this.lowHp = st === 'running' && p.hp > 0 && p.hp / p.maxHp < 0.3;
+      let near = 0; const es = game.enemies;
+      for (let i = 0; i < es.length; i++) { const e = es[i]; if (!e.dead && dist2(e.x, e.y, p.x, p.y) < 129600) near++; }
+      this.danger = clamp(near / 40, 0, 1);
+    } else { this.lowHp = false; this.danger = 0; }
+    const muffle = !this.menu && st !== 'running' && st !== 'over';
+    const T = this.intensity > 0 ? 4 : (this.menu ? 3 : this.tier);
+    const cut = muffle ? 650 : [1300, 2600, 5200, 9500, 18000][T] * (this.lowHp ? 0.45 : 1);
+    this.tone.frequency.setTargetAtTime(cut, t, 0.35);
+    this.gain.gain.setTargetAtTime(muffle ? this.vol * 0.6 : this.vol, t, 0.3);
+  },
+  _toNextBar() { return ((16 - (this.step % 16)) % 16) * (60 / this.bpm) / 4; },
   start() {
     if (!this.on) return; const c = Sound.ensure(); if (!c) return;
     this._bus(); if (this.playing) return;
-    this.playing = true; this.step = 0; this.nextTime = c.currentTime + 0.12;
+    this.playing = true; this.step = 0; this.phrase = 0; this.nextTime = c.currentTime + 0.12;
+    this.tier = this._wantTier = game.state === 'menu' ? 0 : evoTier(); this._uT = 0;
     this.timer = setInterval(() => this._scheduler(), 30);
   },
   stop() { this.playing = false; if (this.timer) { clearInterval(this.timer); this.timer = null; } },
   setIntensity(n) { this.intensity = n; },
-  /* Swap the active loop. _leadAt is rebuilt and the tempo follows the track. */
+  /* Swap the active loop: rebuild the lead index and this track's counter-melody. */
   setTrack(i) {
     this.trackIndex = ((i % this.tracks.length) + this.tracks.length) % this.tracks.length;
     const t = this.cur; this.bpm = t.bpm;
     this._leadAt = {}; for (const e of t.lead) this._leadAt[e[0]] = [e[1], e[2]];
+    // a deterministic counter-melody: chord tones an octave up, answering the lead's gaps
+    this._counter = {}; let seed = this.trackIndex * 7919 + 17;
+    const nxt = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const slots = t.feel === 'half' ? [4, 12] : [2, 7, 10, 14];
+    for (let bar = 0; bar < 4; bar++) for (const sl of slots) {
+      const s = bar * 16 + sl; if (this._leadAt[s] || this._leadAt[s - 1]) continue;
+      this._counter[s] = t.triads[bar][(nxt() * 3) | 0] + 12 + (nxt() < 0.3 ? 12 : 0);
+    }
   },
   /* Pick the track for a new run: the pinned choice if set, else a fresh
    * random one (never repeating the last). */
@@ -2185,7 +2589,7 @@ const SPR = {}; // static sprite atlas (pickups, projectiles), filled by buildIt
  * ======================================================================== */
 /* Keep in step with the "version" field in package.json — it is what the title
  * screen reports, so a stale install is identifiable at a glance. */
-const GAME_VERSION = '1.5.0';
+const GAME_VERSION = '1.6.0';
 const ART = {};
 const ART_BASE = 'assets/';
 /* v1.5: every organism, pickup, power-up and projectile is now painted by the
@@ -2194,7 +2598,6 @@ const ART_BASE = 'assets/';
  * here is weapon-effect and UI art. */
 const ART_MANIFEST = {
   vignette:    'environment_ui/ui_microscope_lens_vignette.png',
-  whipArc:     'weapons_and_fx/fx_cilia_whip_arc.png',
   chemMagnet:  'pickups/pickup_chem_magnet.png',
   iconMitosis: 'environment_ui/icon_mitosis.png',
   iconMutagen: 'environment_ui/icon_mutagen.png',
@@ -2536,19 +2939,22 @@ function computeDamage(base, flat = 0, forceCrit = null) {
 /* ---- Particles ---------------------------------------------------------- */
 function spawnParticles(x, y, color, n, opts = {}) {
   if (!comfort().particles) return;
-  n = Math.min(n, Math.max(0, 600 - game.particles.length));
-  const speed = opts.speed || 120, life = opts.life || 0.5, size = opts.size || 3;
+  n = Math.min(n, Math.max(0, PARTICLE_CAP - game.particles.length));
+  const speed = opts.speed || 120, life = opts.life || 0.5, size = opts.size || 3, type = opts.type || 'mote';
+  const dir = opts.dir, spread = opts.spread == null ? TAU : opts.spread;
   for (let i = 0; i < n; i++) {
-    const a = rand(0, TAU), s = rand(speed * 0.2, speed);
+    const a = dir == null ? Math.random() * TAU : dir + (Math.random() - 0.5) * spread;
+    const sp = speed * (0.2 + 0.8 * Math.random());
     const pt = particlePool.obtain();
-    pt.x = x; pt.y = y; pt.dx = Math.cos(a) * s; pt.dy = Math.sin(a) * s;
-    pt.life = pt.maxLife = life * rand(0.6, 1.2); pt.color = color;
-    pt.size = size * rand(0.6, 1.3); pt.drag = opts.drag || 3; pt.grow = opts.grow || 0;
+    pt.type = type; pt.x = x; pt.y = y; pt.dx = Math.cos(a) * sp; pt.dy = Math.sin(a) * sp;
+    pt.life = pt.maxLife = life * (0.6 + 0.6 * Math.random()); pt.color = color;
+    pt.size = size * (0.6 + 0.7 * Math.random()); pt.drag = opts.drag || 3; pt.grow = opts.grow || 0;
+    pt.rise = opts.rise || 0; pt.spin = opts.spin ? (Math.random() - 0.5) * 2 * opts.spin : 0; pt.rot = Math.random() * TAU; pt.wob = Math.random() * TAU;
     game.particles.push(pt);
   }
 }
 function spawnRing(x, y, color, radius, life = 0.4) {
-  if (!comfort().particles || game.particles.length >= 600) return;
+  if (!comfort().particles || game.particles.length >= PARTICLE_CAP) return;
   const pt = particlePool.obtain();
   pt.x = x; pt.y = y; pt.dx = 0; pt.dy = 0; pt.life = pt.maxLife = life;
   pt.color = color; pt.ring = true; pt.r0 = radius * 0.2; pt.r1 = radius; pt.size = 0;
@@ -2574,8 +2980,10 @@ function damageEnemy(e, amount, opts = {}) {
   e.hitFlash = 0.12;
   if (!opts.silent) {
     spawnFloater(e.x, e.y - e.r, Math.round(amt).toString(), shatter ? '#9fe0ff' : (opts.crit ? '#ffd166' : '#ffffff'), opts.crit || shatter);
-    if (shatter) { spawnFloater(e.x, e.y - e.r - 16, 'SHATTER', '#9fe0ff', true); spawnRing(e.x, e.y, '#9fe0ff', e.r * 2.4, 0.3); }
-    sfx('hit');
+    if (shatter) { spawnFloater(e.x, e.y - e.r - 16, 'SHATTER', '#9fe0ff', true); spawnRing(e.x, e.y, '#9fe0ff', e.r * 2.4, 0.3);
+      spawnParticles(e.x, e.y, '#dff6ff', 8, { type: 'shard', speed: 220, life: 0.4, size: 2.4, spin: 9 }); sfx('shatter', { x: e.x }); }
+    else if (opts.crit) spawnParticles(e.x, e.y - e.r * 0.3, '#ffd166', 1, { type: 'flare', size: 5, life: 0.18, speed: 1 });
+    sfx('hit', { x: e.x, crit: opts.crit });
   }
   // MUTATION · Phagocytic Hunger: critical strikes feed health back to you.
   if (opts.crit && mut('vampirism') > 0) {
@@ -2610,8 +3018,9 @@ function checkSynergy(e) {
   if ((e.amplify || 0) > 0 && (e.paralyze || 0) > 0) {
     e.synCd = 0.6; e.paralyze = 0;
     spawnFloater(e.x, e.y - e.r - 6, 'NECROSIS', '#9dff5f', true);
-    spawnRing(e.x, e.y, '#9dff5f', 95, 0.4); spawnParticles(e.x, e.y, '#9dff5f', 14, { speed: 210 });
-    sfx('mutation');
+    spawnRing(e.x, e.y, '#9dff5f', 95, 0.4); spawnParticles(e.x, e.y, '#9dff5f', 14, { type: 'goo', speed: 210 });
+    spawnParticles(e.x, e.y, '#c8ff9a', 8, { type: 'bubble', speed: 90, life: 0.8, size: 3, rise: 40 });
+    sfx('necrosis', { x: e.x });
     const dmg = e.maxHp * 0.18 + 35, list = enemiesInRadius(e.x, e.y, 95);
     for (let i = 0; i < list.length; i++) {
       const o = list[i]; if (o.dead || dist2(e.x, e.y, o.x, o.y) > 95 * 95) continue;
@@ -2628,7 +3037,7 @@ function killEnemy(e, opts = {}) {
   const def = e.def;
   game.kills++;
   game.killsByType[e.type] = (game.killsByType[e.type] || 0) + 1;
-  sfx(e.boss ? 'apex' : 'kill');
+  sfx(e.boss ? 'bossdown' : e.elite ? 'killbig' : 'kill', { x: e.x, size: e.r > 26 ? 1.6 : e.r > 16 ? 1.25 : 1 });
   // Objective hooks: count purge-zone kills; reward the Golden Plasmid.
   const obj = game.objective;
   if (obj && obj.type === 'purge' && dist2(e.x, e.y, obj.x, obj.y) < obj.r * obj.r) obj.count++;
@@ -2638,10 +3047,10 @@ function killEnemy(e, opts = {}) {
     // record the kill NOW — the pooled object may be recycled before the next objective tick
     if (obj && obj.type === 'hunt' && obj.target === e) obj.targetDown = true;
   }
-  spawnParticles(e.x, e.y, def.glow, e.boss ? 60 : (e.elite ? 28 : 8), { speed: e.boss ? 320 : 160, size: e.boss ? 6 : 3, life: 0.6 });
+  killBurstFx(e);
   // SYNERGY · Hemorrhage: a bleeding cell bursts on death, spreading bleed to neighbours.
   if (e.bleed > 0) {
-    spawnParticles(e.x, e.y, '#ff5a5a', 10, { speed: 160 });
+    spawnParticles(e.x, e.y, '#ff5a5a', 10, { type: 'goo', speed: 160 }); sfx('hemorrhage', { x: e.x });
     const bl = enemiesInRadius(e.x, e.y, 85);
     for (let i = 0; i < bl.length; i++) { const o = bl[i]; if (o.dead || o === e || o.bleedT > 0) continue;
       if (dist2(e.x, e.y, o.x, o.y) <= 85 * 85) { o.bleed = e.bleed * 0.7; o.bleedDmgBase = e.bleedDmgBase || 10; o.bleedT = 1.6; o.bleedTick = 0; } }
@@ -2683,7 +3092,8 @@ function damagePlayer(raw, fromX, fromY) {
   if (p.invuln > 0 || p.invulnTrail > 0 || game.state !== 'running') return;
   // DODGE (Cilia Reflex): a chance to completely evade the hit.
   if (p.mult.dodge > 0 && chance(p.mult.dodge)) {
-    p.invuln = 0.25; spawnFloater(p.x, p.y - p.r - 8, 'DODGE', '#9fe0ff');
+    p.invuln = 0.25; spawnFloater(p.x, p.y - p.r - 8, 'DODGE', '#9fe0ff'); sfx('dodge');
+    spawnParticles(p.x, p.y, '#9fe0ff', 6, { type: 'spark', speed: 200, life: 0.25, size: 1.4 });
     if (mut('dodgeHeal') > 0) { const h = p.maxHp * 0.03 * mut('dodgeHeal'); p.hp = Math.min(p.maxHp, p.hp + h); spawnFloater(p.x, p.y - p.r - 20, '+' + Math.round(h), '#6dff8a'); }
     return;
   }
@@ -2694,7 +3104,8 @@ function damagePlayer(raw, fromX, fromY) {
     const absorbed = Math.min(p.shieldHp, dmg);
     p.shieldHp -= absorbed; dmg -= absorbed;
     p.shieldRegenDelay = 2.5;
-    if (p.shieldHp <= 0) { p.shieldHp = 0; game.quest && (game.quest.shieldBroke = true); spawnRing(p.x, p.y, '#2ff6ff', 40, 0.3); }
+    if (p.shieldHp <= 0) { p.shieldHp = 0; game.quest && (game.quest.shieldBroke = true); spawnRing(p.x, p.y, '#2ff6ff', 40, 0.3);
+      spawnParticles(p.x, p.y, '#bff8ff', 12, { type: 'shard', speed: 240, life: 0.45, size: 2.6, spin: 8 }); sfx('shieldbreak'); }
   }
   if (dmg > 0) {
     p.hp -= dmg; p.invuln = 0.5; p.hitFlash = 0.3;
@@ -2829,7 +3240,7 @@ function applyPower(id) {
     spawnRing(p.x, p.y, '#ff5a5a', camHalfDiag() + 100, 0.6); spawnParticles(p.x, p.y, '#ff9a5a', 30, { speed: 360, life: 0.7 });
   }
   bigBanner(def.icon + ' ' + def.name + ' — ' + def.note, 2.4);
-  sfx(id === 'bomb' ? 'boss' : id === 'health' ? 'heal' : 'apex');
+  sfx(id === 'bomb' ? 'bomb' : id === 'health' ? 'heal' : id === 'magnet' ? 'magnet' : id === 'freeze' ? 'freeze' : 'powerup');
 }
 
 function spawnPickup(kind, x, y, value) {
@@ -3125,14 +3536,15 @@ const FIRE = {
       const opts = { knockback: s.knockback, melee: true };
       if (s.bleedPct) { opts.bleedPct = s.bleedPct; opts.bleedDur = s.bleedDur; opts.bleedBase = s.damage; }
       dealArc(p.x, p.y, ang, s.arc, range, s.damage, opts);
-      addFx({ kind: 'whip', x: p.x, y: p.y, ang, arc: s.arc, range, life: 0.18, maxLife: 0.18, color: '#7dff9a' });
+      addFx({ kind: 'whip', x: p.x, y: p.y, ang, arc: s.arc, range, life: 0.2, maxLife: 0.2, color: '#7dff9a', strands: 3 + (w.level >> 1), thick: 1 + w.level * 0.08 });
+      if (w.level >= 6) spawnParticles(p.x + Math.cos(ang + s.arc / 2) * range, p.y + Math.sin(ang + s.arc / 2) * range, '#9dffb0', 3, { type: 'spark', dir: ang + s.arc / 2 + Math.PI / 2, spread: 0.9, speed: 220, life: 0.25, size: 1.5 });
     }
     // MUTATION · Bilateral Symmetry: counter-rotating mirror zone(s), cast simultaneously.
     const mir = mut('mirror');
     for (let m = 1; m <= mir; m++) for (let i = 0; i < s.count; i++) {
       const ang = -w.phase + i * (TAU / s.count) + m * 0.5;
       dealArc(p.x, p.y, ang, s.arc, range, s.damage * 0.8, { knockback: s.knockback * 0.6, melee: true });
-      addFx({ kind: 'whip', x: p.x, y: p.y, ang, arc: s.arc, range, life: 0.18, maxLife: 0.18, color: '#b07bff' });
+      addFx({ kind: 'whip', x: p.x, y: p.y, ang, arc: s.arc, range, life: 0.2, maxLife: 0.2, color: '#b07bff', strands: 3 + (w.level >> 1), thick: 1 + w.level * 0.08 });
     }
   },
   vortex(w, s, p) {                                       // APEX: permanent buzz-saw aura
@@ -3146,12 +3558,13 @@ const FIRE = {
   vacuole(w, s, p) {
     const target = nearestEnemy(p.x, p.y, 900) || randomEnemyOnScreen();
     const count = s.count + mut('multishot');
+    if (target) muzzleFx(p, angTo(p.x, p.y, target.x, target.y), '#9dff5f', w.level);
     for (let i = 0; i < count; i++) {
       const ang = target ? angTo(p.x, p.y, target.x, target.y) + rand(-0.18, 0.18) : rand(0, TAU);
       const spd = s.projSpeed * p.mult.projSpeed;
       fireProjectile({
         kind: 'acid', x: p.x, y: p.y, dx: Math.cos(ang) * spd, dy: Math.sin(ang) * spd,
-        r: 9, life: 1.4, spr: SPR.acid, color: '#9dff5f', drag: 1.5,
+        r: 9, life: 1.4, spr: SPR.acid, color: '#9dff5f', drag: 1.5, lvl: w.level,
         onExpire: (b) => makeAcidPool(b.x, b.y, s, p),
         onHit: (b, e) => { makeAcidPool(b.x, b.y, s, p); return true; }, pierce: 0
       });
@@ -3186,13 +3599,14 @@ const FIRE = {
     const count = s.count + mut('multishot');
     const splitHitN = mut('splitHit'), splitEndN = mut('splitEnd');
     const rad = 7 * (1 + 0.12 * mut('giant'));
+    muzzleFx(p, p.angle || 0, '#b07bff', apex ? 9 : w.level);
     for (let i = 0; i < count; i++) {
       const target = randomEnemyOnScreen();
       const ang = target ? angTo(p.x, p.y, target.x, target.y) : rand(0, TAU);
       const spd = s.speed * p.mult.projSpeed;
       fireProjectile({
         kind: 'dart', x: p.x, y: p.y, dx: Math.cos(ang) * spd, dy: Math.sin(ang) * spd,
-        r: rad, life: 1.6 * p.mult.projDur, spr: SPR.dart, color: '#b07bff',
+        r: rad, life: 1.6 * p.mult.projDur, spr: SPR.dart, color: '#b07bff', lvl: apex ? 9 : w.level,
         damage: s.damage, pierce: apex ? 9999 : s.pierce, homing: s.homing, speed: spd,
         paralyze: s.paralyze, bounce: apex ? 6 : 0, charm: apex ? 5 : 0, hitSet: new Set(),
         canSplit: !apex, splitHitN, splitEndN
@@ -3206,7 +3620,8 @@ const FIRE = {
     const dirs = s.count === 2 ? [back, back + Math.PI] : [back];
     for (const d of dirs) {
       dealArc(p.x, p.y, d, s.arc, range, s.damage, { knockback: s.knockback });
-      addFx({ kind: 'wave', x: p.x, y: p.y, ang: d, arc: s.arc, range, life: 0.34, maxLife: 0.34, color: '#ff5fa2' });
+      addFx({ kind: 'wave', x: p.x, y: p.y, ang: d, arc: s.arc, range, life: 0.34, maxLife: 0.34, color: '#ff5fa2', thick: 1 + w.level * 0.1 });
+      spawnParticles(p.x + Math.cos(d) * range * 0.7, p.y + Math.sin(d) * range * 0.7, '#ff8ac0', 3 + w.level, { type: 'spark', dir: d, spread: s.arc, speed: 260 + w.level * 20, life: 0.3, size: 1.6 });
     }
     // MUTATION · Bilateral Symmetry: add perpendicular side waves.
     if (mut('mirror') > 0) for (const d of [back + Math.PI / 2, back - Math.PI / 2]) {
@@ -3222,6 +3637,7 @@ const FIRE = {
     const splitHitN = mut('splitHit'), splitEndN = mut('splitEnd');
     const rad = 6 * (1 + 0.12 * mut('giant'));
     const primary = nearestEnemy(p.x, p.y, 1100) || randomEnemyOnScreen();
+    if (primary) muzzleFx(p, angTo(p.x, p.y, primary.x, primary.y), '#9fe0ff', w.level);
     for (let i = 0; i < count; i++) {
       // first needle locks the nearest target dead-on; the rest fan out a little
       const t = i === 0 ? primary : (nearestEnemy(p.x, p.y, 1100) || primary);
@@ -3229,7 +3645,7 @@ const FIRE = {
       const spd = s.speed * p.mult.projSpeed;
       fireProjectile({
         kind: 'dart', x: p.x, y: p.y, dx: Math.cos(ang) * spd, dy: Math.sin(ang) * spd,
-        r: rad, life: 1.2 * p.mult.projDur, spr: SPR.needle, color: '#9fe0ff',
+        r: rad, life: 1.2 * p.mult.projDur, spr: SPR.needle, color: '#9fe0ff', lvl: w.level,
         damage: s.damage, pierce: s.pierce, homing: s.homing, speed: spd, hitSet: new Set(),
         canSplit: true, splitHitN, splitEndN
       });
@@ -3239,18 +3655,25 @@ const FIRE = {
     const radius = s.radius * p.mult.area;
     p._fieldR = radius; p._fieldSlow = s.slow;              // stash for the renderer
     dealRadius(p.x, p.y, radius, s.damage, { slow: s.slow, knockback: s.knockback, silent: true });
+    const zn = 1 + (w.level >> 2), list = enemiesInRadius(p.x, p.y, radius); let z = 0;
+    for (let i = 0; i < list.length && z < zn; i++) { const e = list[i];
+      if (e.dead || dist2(p.x, p.y, e.x, e.y) > radius * radius || Math.random() < 0.5) continue;
+      zapFx(p.x, p.y, e.x, e.y, '#9fe8ff'); z++; }
+    if (z) sfx('zap', { x: p.x });
   },
   evodart(w, s, p) {                                        // self-evolving venom darts (nearest-target)
     const count = s.count + mut('multishot');
     const splitHitN = mut('splitHit'), splitEndN = mut('splitEnd');
     const rad = 6 * (1 + 0.12 * mut('giant'));
+    const col = w.level >= 7 ? '#ff6ad5' : w.level >= 4 ? '#ffe14d' : '#9dff5f';     // the venom visibly evolves
+    const first = nearestEnemy(p.x, p.y, 1100); if (first) muzzleFx(p, angTo(p.x, p.y, first.x, first.y), col, w.level);
     for (let i = 0; i < count; i++) {
       const t = nearestEnemy(p.x, p.y, 1100) || randomEnemyOnScreen();
       const ang = t ? angTo(p.x, p.y, t.x, t.y) + (i ? rand(-0.18, 0.18) : 0) : rand(0, TAU);
       const spd = s.speed * p.mult.projSpeed;
       fireProjectile({
         kind: 'dart', x: p.x, y: p.y, dx: Math.cos(ang) * spd, dy: Math.sin(ang) * spd,
-        r: rad, life: 1.5 * p.mult.projDur, spr: SPR.dart, color: '#9dff5f',
+        r: rad, life: 1.5 * p.mult.projDur, spr: SPR.dart, color: col, lvl: w.level,
         damage: s.damage, pierce: s.pierce, homing: s.homing, speed: spd, hitSet: new Set(),
         bleedPct: s.bleedPct, bleedDur: s.bleedDur, bleedBase: s.damage, slow: s.slow,
         canSplit: true, splitHitN, splitEndN
@@ -3261,6 +3684,8 @@ const FIRE = {
     const radius = s.radius * p.mult.area;
     p._mucusR = radius; p._mucusSlow = s.slow;              // stash for the renderer
     dealRadius(p.x, p.y, radius, s.damage, { slow: s.slow, silent: true });
+    for (let k = 0; k < 2; k++) { const a = Math.random() * TAU;
+      spawnParticles(p.x + Math.cos(a) * radius, p.y + Math.sin(a) * radius, '#c9a6ff', 1, { type: Math.random() < 0.5 ? 'bubble' : 'goo', dir: a + Math.PI, spread: 0.6, speed: 30, life: 0.9, size: 2.2, drag: 1 }); }
   }
 };
 
@@ -3282,10 +3707,12 @@ function updateWeapons(dt) {
     w.timer -= dt;
     if (w.timer <= 0) {
       fireFn(w, s, p);
-      if (apexId !== 'vortex') sfx('shoot');              // vortex is continuous — don't machine-gun the blip
+      weaponSfx(w, p);                                     // every weapon has its own voice
       w.timer += Math.max(0.04, cd);
       if (w.timer < 0) w.timer = cd;                      // guard against spiral after long pauses
     }
+    if (apexId === 'vortex') Sound.setLoop('vortex', 1);               // continuous auras hum instead of blipping
+    else if (w.id === 'field') Sound.setLoop('field', 0.6 + 0.06 * w.level);
   }
 }
 
@@ -3338,6 +3765,11 @@ function updateProjectiles(dt) {
     if (b.drag) { b.dx -= b.dx * b.drag * dt; b.dy -= b.dy * b.drag * dt; }
     b.x += b.dx * dt; b.y += b.dy * dt; b.rot = Math.atan2(b.dy, b.dx);
     b.life -= dt;
+    if (b.lvl && !b.hostile && game.particles.length < 420) {      // trails thicken as the weapon levels
+      b.trailT = (b.trailT || 0) - dt;
+      if (b.trailT <= 0 && onScreen(b.x, b.y, 20)) { b.trailT = b.lvl >= 6 ? 0.018 : b.lvl >= 3 ? 0.032 : 0.055;
+        spawnParticles(b.x, b.y, b.color, 1, { type: b.lvl >= 9 ? 'spark' : 'mote', speed: 16, life: 0.26 + b.lvl * 0.025, size: b.r * 0.3 + 0.6, drag: 2 }); }
+    }
     // screen-bounce for retrovirus apex
     if (b.bounce > 0) {
       const cx = game.camera.x, cy = game.camera.y;
@@ -3378,7 +3810,7 @@ function updateProjectiles(dt) {
           if (b.charm) charmEnemy(e, b.charm);
         }
         if (b.hitSet) b.hitSet.add(e);
-        spawnParticles(b.x, b.y, b.color, 3, { life: 0.25, speed: 90 });
+        impactFx(b.x, b.y, b.rot, b.color, b.lvl || 1, false);
         if (consumed) break;
         if (b.pierce <= 0) { consumed = true; break; }
         b.pierce--;
@@ -3392,7 +3824,7 @@ function updateProjectiles(dt) {
 }
 
 /* Charm (Retrovirus apex): reprogram an enemy to fight for the player. */
-function charmEnemy(e, dur) { e.charmed = dur; e.charmT = dur; e.kbImmune = false; spawnRing(e.x, e.y, '#b07bff', e.r * 2, 0.3); }
+function charmEnemy(e, dur) { e.charmed = dur; e.charmT = dur; e.kbImmune = false; spawnRing(e.x, e.y, '#b07bff', e.r * 2, 0.3); sfx('charm', { x: e.x }); }
 /* On charm expiry the cell implodes, damaging nearby hostiles. */
 function charmImplode(e) {
   spawnParticles(e.x, e.y, '#b07bff', 16, { speed: 200 });
@@ -3415,6 +3847,8 @@ function makeAcidPool(x, y, s, p) {
   makeHazard({ kind: 'acid', x, y, r: s.poolRadius * area, life: s.poolDur * p.mult.projDur,
     dps: s.damage * 0.5, slow: s.slow, amplify: s.amplify, color: 'rgba(157,255,95,0.14)' });
   spawnRing(x, y, '#9dff5f', s.poolRadius * area, 0.4);
+  spawnParticles(x, y, '#9dff5f', 5 + (p.weapons.find(w => w.id === 'vacuole')?.level || 1), { type: 'goo', speed: 170, life: 0.45, size: 2.2 });
+  sfx('splat', { x });
 }
 
 function updateHazards(dt) {
@@ -3433,6 +3867,11 @@ function updateHazards(dt) {
         if (near) { detonateSpore(h); arr[i] = arr[arr.length - 1]; arr.pop(); hazardPool.release(h); continue; }
       }
     } else {
+      // acid, residue and spore clouds fizz: bubbles rise off any pool on screen
+      if ((h.kind === 'acid' || h.kind === 'residue' || h.kind === 'cloud') && Math.random() < dt * Math.min(9, h.r / 26) && onScreen(h.x, h.y, h.r)) {
+        const a = Math.random() * TAU, d = h.r * Math.sqrt(Math.random()) * 0.85, bx = h.x + Math.cos(a) * d, by = h.y + Math.sin(a) * d;
+        if (onScreen(bx, by, 10)) spawnParticles(bx, by, fxAlpha(h.color, 1), 1, { type: 'bubble', speed: 6, life: 0.9, size: 2 + Math.random() * 2.5, rise: 26, drag: 1 });
+      }
       // damaging area (acid / residue / cloud) — tick every 0.25s
       h.tickT -= dt;
       if (h.tickT <= 0) {
@@ -3464,7 +3903,10 @@ function updateHazards(dt) {
   }
 }
 function detonateSpore(h) {
-  spawnParticles(h.x, h.y, '#ffd166', 12, { speed: 180 }); spawnRing(h.x, h.y, '#ffd166', h.blast, 0.3);
+  spawnParticles(h.x, h.y, '#ffd166', 10, { type: 'goo', speed: 200, size: 2.4 }); spawnRing(h.x, h.y, '#ffd166', h.blast, 0.3);
+  spawnParticles(h.x, h.y, '#ffe9a8', 1, { type: 'flare', size: 6 + h.blast * 0.06, life: 0.22, speed: 1 });
+  spawnParticles(h.x, h.y, h.apexFungal ? '#c79bff' : '#fff1c4', 8, { type: 'mote', speed: 120, life: 0.9, size: 1.6, drag: 1.5, rise: 10 });
+  sfx('sporeboom', { x: h.x });
   if (ART.sporeBoom) addFx({ kind: 'boom', x: h.x, y: h.y, range: h.blast, life: 0.36, maxLife: 0.36, color: '#ffd166' });
   const list = enemiesInRadius(h.x, h.y, h.blast);
   for (let j = 0; j < list.length; j++) { const e = list[j]; if (e.dead) continue;
@@ -3490,10 +3932,10 @@ function ensureClones(w, s, p, apex = false) {
     explode: s.explode, explodeRadius: s.explodeRadius * p.mult.area, spin: s.spin,
     apex, touchCd: 0, fireT: rand(0, 0.6), target: null
   });
-  spawnRing(p.x, p.y, '#2ff6ff', 60, 0.3);
+  spawnRing(p.x, p.y, '#2ff6ff', 60, 0.3); sfx('clone', { x: p.x });
 }
 function meltClone(c, idx) {
-  spawnParticles(c.x, c.y, '#2ff6ff', 16, { speed: 200 });
+  spawnParticles(c.x, c.y, '#2ff6ff', 16, { type: 'goo', speed: 200 }); sfx('clonepop', { x: c.x });
   if (c.explode > 0) { spawnRing(c.x, c.y, '#2ff6ff', c.explodeRadius, 0.45); dealRadius(c.x, c.y, c.explodeRadius, c.explode, { knockback: 120 }); }
   game.clones.splice(idx, 1);
 }
@@ -4118,10 +4560,10 @@ function collectPickup(pk) {
   else if (pk.kind === 'coin') { gainCoins(pk.value); spawnFloater(p.x, p.y - p.r - 8, '+' + pk.value + '🪙', '#ffd166'); sfx('coin'); }
   else if (pk.kind === 'heal') { const h = Math.min(p.maxHp - p.hp, pk.value); p.hp += h; spawnFloater(p.x, p.y - p.r, '+' + Math.round(h) + ' HP', '#6dff8a'); sfx('heal'); }
   else if (pk.kind === 'nutrient') { spawnFloater(p.x, p.y - p.r - 8, '🧪 spore', '#9dff5f'); spawnParticles(pk.x, pk.y, '#9dff5f', 6, { life: 0.3 }); sfx('coin'); }
-  else if (pk.kind === 'radical') { absorbRadical(pk.value); spawnParticles(pk.x, pk.y, '#b07bff', 8, { life: 0.4, speed: 130 }); sfx('hurt'); }
+  else if (pk.kind === 'radical') { absorbRadical(pk.value); spawnParticles(pk.x, pk.y, '#b07bff', 8, { type: 'spark', life: 0.4, speed: 130 }); sfx('radical'); }
   else if (pk.kind === 'power') { applyPower(pk.value); }
   else if (pk.kind === 'chest') { sfx('chest'); openLootChest(); }
-  spawnParticles(pk.x, pk.y, '#bff8ff', 4, { life: 0.3, speed: 70 });
+  spawnParticles(pk.x, pk.y, pk.kind === 'coin' ? '#ffd166' : '#bff8ff', 3, { type: 'mote', life: 0.3, speed: 70, size: 2 });
 }
 
 /* XP / level curve. Biomass gained is scaled by the Eco meta-upgrade. */
@@ -4242,6 +4684,8 @@ function updateEffects(dt) {
     const f = arr[i]; f.life -= dt;
     if (f.kind === 'tide') {
       f.r = lerp(40, f.maxR, 1 - f.life / f.maxLife);
+      for (let k = 0; k < 5; k++) { const a = Math.random() * TAU, fx = f.x + Math.cos(a) * f.r, fy = f.y + Math.sin(a) * f.r;
+        if (onScreen(fx, fy, 10)) spawnParticles(fx, fy, '#c8ff9a', 1, { type: Math.random() < 0.6 ? 'bubble' : 'mote', dir: a, spread: 0.4, speed: 60, life: 0.5, size: 2.2 }); }
       const list = enemiesInRadius(f.x, f.y, f.r);
       for (let j = 0; j < list.length; j++) { const e = list[j]; if (e.dead || f.hit.has(e)) continue;
         const d = dist(f.x, f.y, e.x, e.y); if (Math.abs(d - f.r) < 36) { const { dmg, crit } = computeDamage(f.dmg); damageEnemy(e, dmg, { crit, knockback: 120, fromX: f.x, fromY: f.y }); f.hit.add(e); } }
@@ -4255,7 +4699,11 @@ function updateParticles(dt) {
   const arr = game.particles;
   for (let i = arr.length - 1; i >= 0; i--) {
     const pt = arr[i]; pt.life -= dt;
-    if (!pt.ring) { pt.x += pt.dx * dt; pt.y += pt.dy * dt; pt.dx -= pt.dx * (pt.drag || 3) * dt; pt.dy -= pt.dy * (pt.drag || 3) * dt; if (pt.grow) pt.size += pt.grow * dt; }
+    if (pt.type === 'helix') { const pl = game.player; pt.ph += pt.spin * dt; pt.oy -= pt.vy * dt; if (pl) { pt.x = pl.x + Math.cos(pt.ph) * pt.rad; pt.y = pl.y + pt.oy; } }
+    else if (!pt.ring) {
+      pt.x += pt.dx * dt; pt.y += pt.dy * dt; pt.dx -= pt.dx * (pt.drag || 3) * dt; pt.dy -= pt.dy * (pt.drag || 3) * dt;
+      if (pt.rise) pt.dy -= pt.rise * dt; if (pt.spin) pt.rot += pt.spin * dt; if (pt.grow) pt.size += pt.grow * dt;
+    }
     if (pt.life <= 0) { arr[i] = arr[arr.length - 1]; arr.pop(); particlePool.release(pt); }
   }
   const fl = game.floaters;
@@ -4534,6 +4982,7 @@ function render(time) {
     drawClones(t);
     drawSwarm(t);
     drawPlayer(t);
+    drawVortexAura(game.player, t);
     drawEffects();
     drawParticles();
     drawFloaters();
@@ -4602,6 +5051,10 @@ function drawPlayer(t) {
       const d = fr * 2 * ART_SCALE.fieldAura;
       ctx.globalAlpha = 0.85; ctx.rotate(t * 0.25);
       ctx.drawImage(ART.fieldAura, -d / 2, -d / 2, d, d);
+      const fl = p.weapons.find(w => w.id === 'field').level, n = 4 + fl, gs = glowSprite('#9fe8ff');
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < n; i++) { const a = -t * (0.9 + (i % 3) * 0.35) + i * TAU / n, rr = fr * (0.45 + 0.45 * ((i * 0.618) % 1)), s2 = 3 + fl * 0.35;
+        ctx.globalAlpha = FX.world(0.55); ctx.drawImage(gs, Math.cos(a) * rr - s2, Math.sin(a) * rr - s2, s2 * 2, s2 * 2); }
       ctx.restore();
     } else {
     const fg = ctx.createRadialGradient(0, 0, fr * 0.4, 0, 0, fr);
@@ -4642,6 +5095,7 @@ function drawPlayer(t) {
   if (p.powerSpeed > 0) { ctx.save(); ctx.globalAlpha = 0.4; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
     const ba = p.angle + Math.PI; for (let k = 1; k <= 3; k++) { ctx.beginPath(); ctx.arc(Math.cos(ba) * k * 6, Math.sin(ba) * k * 6, R - k * 2, p.angle - 0.6, p.angle + 0.6); ctx.stroke(); } ctx.restore(); }
 
+  drawEvolutionAura(R, t, viz.glow);
   // --- the specimen itself: pre-rendered, animated, true to the cell line ---
   const A = anim('pc_' + game.character) || anim('pc_paramecium');
   const fr = animFrame(A, t), fw = fr.width, sc = R * PLAYER_VIS / A.body;   // drawn a touch larger than the hitbox so the hero reads first
@@ -4663,6 +5117,7 @@ function drawPlayer(t) {
     ctx.globalAlpha = 0.05 + 0.08 * k; ctx.fillStyle = viz.glow; ctx.beginPath(); ctx.arc(0, 0, reach, 0, TAU); ctx.fill();
     ctx.globalAlpha = 1;
   }
+  drawOrganelles(p, R, t);
   ctx.restore();
 }
 
@@ -4754,6 +5209,8 @@ function drawProjectiles() {
   for (let i = 0; i < arr.length; i++) {
     const b = arr[i]; if (!onScreen(b.x, b.y, 30)) continue;
     const spr = b.spr === SPR.dart ? dartFor(b.color) : b.spr;   // darts take their weapon's colour
+    if (b.lvl && !b.hostile) { const hs = b.r * (2.6 + b.lvl * 0.32); ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = FX.world(0.3 + 0.04 * Math.min(b.lvl, 9));
+      ctx.drawImage(glowSprite(b.color), b.x - hs, b.y - hs, hs * 2, hs * 2); ctx.restore(); }
     if (spr) { ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot || 0); const s = (b.r * 2.6) / spr.width; ctx.scale(s, s); ctx.drawImage(spr, -spr.width / 2, -spr.height / 2); ctx.restore(); }
     else { ctx.save(); ctx.fillStyle = b.color; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2, 0, TAU); ctx.fill();
       ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.45, 0, TAU); ctx.fill(); ctx.restore(); }
@@ -4864,14 +5321,39 @@ function drawEffects() {
       // root pinned to the cell, so the tail grows out of the membrane
       ctx.drawImage(tintedArt(ART.tailSweep, f.color, 0.65), fi * fw, 0, fw, fw,
         -TAIL_ROOT_X * d, -TAIL_ROOT_Y * d, d, d);
-    } else if (f.kind === 'whip' && ART.whipArc) {
+      // the pressure wave the stroke throws off, wider as the weapon levels
+      ctx.globalAlpha = FX.world(0.55 * k); ctx.strokeStyle = f.color; ctx.lineWidth = 1 + 3 * k * (f.thick || 1);
+      ctx.beginPath(); ctx.arc(0, 0, f.range * (0.55 + 0.6 * (1 - k)), -f.arc / 2, f.arc / 2); ctx.stroke();
+    } else if (f.kind === 'whip') {
+      // Cilia Whips: a fan of real cilia lashing through the arc, more of them as the weapon levels
       ctx.translate(f.x, f.y); ctx.rotate(f.ang);
-      ctx.globalAlpha = FX.world(k); const d = f.range * 2;
-      ctx.drawImage(ART.whipArc, -d / 2, -d / 2, d, d);
-    } else if (f.kind === 'whip' || f.kind === 'wave') {
+      const prog = 1 - k, a0 = -f.arc / 2, sweep = f.arc * Math.min(1, 0.25 + prog * 1.9), n = f.strands || 4, th = f.thick || 1;
+      ctx.globalAlpha = FX.world(0.16 * k); ctx.fillStyle = f.color;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, f.range, a0, a0 + sweep); ctx.closePath(); ctx.fill();
+      ctx.lineCap = 'round'; ctx.strokeStyle = f.color;
+      for (let j = 0; j < n; j++) {
+        const lag = j / n, aa = a0 + sweep * (1 - lag * 0.85), r0 = f.range * 0.16, r1 = f.range * (0.88 + 0.12 * ((j * 7) % 3) / 2);
+        const cm = aa - 0.32 * (1 - lag * 0.5);
+        ctx.globalAlpha = FX.world(k * (1 - lag * 0.65)); ctx.lineWidth = Math.max(1, (2.4 - lag * 1.4) * th);
+        ctx.beginPath(); ctx.moveTo(Math.cos(aa) * r0, Math.sin(aa) * r0);
+        ctx.quadraticCurveTo(Math.cos(cm) * r1 * 0.62, Math.sin(cm) * r1 * 0.62, Math.cos(aa) * r1, Math.sin(aa) * r1); ctx.stroke();
+      }
+      const ta = a0 + sweep, gs = 10 + 4 * th; ctx.globalAlpha = FX.world(k);
+      ctx.drawImage(glowSprite(f.color), Math.cos(ta) * f.range - gs / 2, Math.sin(ta) * f.range - gs / 2, gs, gs);
+    } else if (f.kind === 'wave') {
       ctx.translate(f.x, f.y); ctx.rotate(f.ang);
-      ctx.fillStyle = f.kind === 'whip' ? `rgba(125,255,154,${FX.world(0.5 * k)})` : `rgba(255,95,162,${FX.world(0.55 * k)})`;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, f.range * (f.kind === 'wave' ? (1.4 - k * 0.4) : 1), -f.arc / 2, f.arc / 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = `rgba(255,95,162,${FX.world(0.55 * k)})`;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, f.range * (1.4 - k * 0.4), -f.arc / 2, f.arc / 2); ctx.closePath(); ctx.fill();
+    } else if (f.kind === 'shock') {
+      const el = f.maxLife - f.life - f.t0;
+      if (el >= 0) { const u = Math.min(1, el / f.dur), r = lerp(f.r0, f.r1, easeOut(u));
+        ctx.strokeStyle = f.color; ctx.globalAlpha = FX.world(0.25 * (1 - u)); ctx.lineWidth = 14 * (1 - u) + 2; ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, TAU); ctx.stroke();
+        ctx.globalAlpha = FX.world(0.9 * (1 - u)); ctx.lineWidth = 2.5 * (1 - u) + 0.8; ctx.stroke(); }
+    } else if (f.kind === 'zap') {
+      const pts = f.pts; ctx.lineJoin = 'round'; ctx.strokeStyle = f.color;
+      ctx.globalAlpha = FX.world(0.35 * k); ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(pts[0], pts[1]); for (let j = 2; j < pts.length; j += 2) ctx.lineTo(pts[j], pts[j + 1]); ctx.stroke();
+      ctx.globalAlpha = FX.world(k); ctx.lineWidth = 1.6; ctx.strokeStyle = '#eafcff'; ctx.stroke();
     } else if (f.kind === 'boom' && ART.sporeBoom) {     // hand-drawn spore detonation
       ctx.globalAlpha = FX.world(k);
       const d = f.range * 2 * ART_SCALE.sporeBoom * (1.5 - k * 0.5);
@@ -4887,13 +5369,233 @@ function drawEffects() {
   }
 }
 
+/* ======================================================================== *
+ *  SECTION 18b — BIO-FX  (v1.6 effects overhaul)                             *
+ *                                                                          *
+ *  Particles are pre-rendered glow sprites drawn additively, in six kinds:  *
+ *  mote (soft light), spark (velocity streak), shard (membrane fragment),   *
+ *  goo (cytoplasm droplet), bubble (rising ring) and flare (impact bloom),  *
+ *  plus helix motes that spiral up around the player like a DNA strand.     *
+ *  Weapons get muzzle flourishes, glowing projectiles with trails that grow *
+ *  with weapon level, and per-weapon impacts. Every passive organelle you   *
+ *  own orbits the cell, and the organism's evolution stage shows as an aura *
+ *  that grows with it. All randomness here is Math.random: decoration never *
+ *  consumes the seeded gameplay RNG.                                        *
+ * ======================================================================== */
+const PARTICLE_CAP = 600;
+function fxAlpha(c, a) {
+  if (!c) return `rgba(255,255,255,${a})`;
+  if (c[0] === '#') { let h = c.slice(1); if (h.length === 3) h = h.split('').map(x => x + x).join('');
+    const n = parseInt(h.slice(0, 6), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; }
+  const m = c.match(/rgba?\(([^)]+)\)/); if (m) { const p = m[1].split(','); return `rgba(${p[0]},${p[1]},${p[2]},${a})`; }
+  return c;
+}
+const _glowCache = new Map();
+function glowSprite(color) {                 // 64px soft dot: white-hot core bleeding into the colour
+  let s = _glowCache.get(color); if (s) return s;
+  s = makeSprite(64, (g, r) => {
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.16, fxAlpha(color, 1)); gr.addColorStop(0.45, fxAlpha(color, 0.32)); gr.addColorStop(1, fxAlpha(color, 0));
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+  });
+  _glowCache.set(color, s); return s;
+}
+function easeOut(u) { return 1 - (1 - u) * (1 - u); }
+
+/* ---- emitters ------------------------------------------------------------ */
+function muzzleFx(p, ang, color, lvl) {
+  const x = p.x + Math.cos(ang) * p.r * 1.3, y = p.y + Math.sin(ang) * p.r * 1.3;
+  spawnParticles(x, y, color, 1, { type: 'flare', size: 2.6 + lvl * 0.35, life: 0.14, speed: 1 });
+  spawnParticles(x, y, color, 2 + (lvl >> 2), { type: 'spark', dir: ang, spread: 0.8, speed: 260, life: 0.18, size: 1.5, drag: 6 });
+}
+function impactFx(x, y, ang, color, lvl, crit) {
+  spawnParticles(x, y, color, 2 + (lvl >> 1), { type: 'spark', dir: ang, spread: 1.7, speed: 190 + lvl * 15, life: 0.22, size: 1.4, drag: 5 });
+  spawnParticles(x, y, color, 1, { type: 'flare', size: crit ? 6.5 : 3.2, life: crit ? 0.22 : 0.12, speed: 1 });
+}
+function killBurstFx(e) {
+  const c = e.def.glow, big = e.boss ? 3 : e.elite ? 2 : 1;
+  spawnParticles(e.x, e.y, c, 2 + big * 3, { type: 'shard', speed: 110 + big * 60, life: 0.5, size: Math.min(6, 1.4 + e.r * 0.11), drag: 4, spin: 7 });
+  spawnParticles(e.x, e.y, c, 2 + big * 4, { type: 'goo', speed: 80 + big * 70, life: 0.55, size: 1.8 + big, drag: 3.5 });
+  spawnParticles(e.x, e.y, c, 1, { type: 'flare', size: 3.5 + e.r * 0.22, life: 0.2, speed: 1 });
+  if (big > 1) spawnParticles(e.x, e.y, c, 10 * big, { type: 'spark', speed: 260 + 80 * big, life: 0.5, size: 2, drag: 3 });
+}
+function zapFx(x1, y1, x2, y2, color) {      // a jagged bolt from the membrane to a target
+  const pts = [], n = 6, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  for (let i = 0; i <= n; i++) { const u = i / n, off = (i === 0 || i === n) ? 0 : (Math.random() - 0.5) * Math.min(28, L * 0.28);
+    pts.push(x1 + dx * u + nx * off, y1 + dy * u + ny * off); }
+  addFx({ kind: 'zap', pts, life: 0.13, maxLife: 0.13, color });
+}
+function helixFx(p, colorA, colorB, n, life) {
+  if (!comfort().particles) return;
+  for (let s = 0; s < 2; s++) for (let i = 0; i < n; i++) {
+    if (game.particles.length >= PARTICLE_CAP) return;
+    const pt = particlePool.obtain();
+    pt.type = 'helix'; pt.color = s ? colorB : colorA; pt.ph = s * Math.PI + i * 0.55; pt.spin = 7;
+    pt.rad = p.r * 1.5 + 6; pt.oy = p.r * 0.6 - i * 7; pt.vy = 90; pt.size = 2.4;
+    pt.life = pt.maxLife = life + i * 0.012; pt.x = p.x; pt.y = p.y;
+    game.particles.push(pt);
+  }
+}
+function shockFx(x, y, r0, r1, color, delay, life) { addFx({ kind: 'shock', x, y, r0, r1, color, t0: delay || 0, dur: life || 0.6, life: (life || 0.6) + (delay || 0), maxLife: (life || 0.6) + (delay || 0) }); }
+function evolveFx(kind, color) {             // a choice spliced into the genome
+  const p = game.player; if (!p) return;
+  const big = kind === 'weapon-new' ? 1.5 : 1;
+  helixFx(p, color, '#e8fbff', Math.round(10 * big), 0.9);
+  shockFx(p.x, p.y, p.r, p.r * 6 * big, color, 0, 0.55);
+  spawnParticles(p.x, p.y, color, 1, { type: 'flare', size: 9 * big, life: 0.35, speed: 1 });
+  spawnParticles(p.x, p.y, color, Math.round(14 * big), { type: 'spark', speed: 300, life: 0.45, size: 1.8, drag: 3.5 });
+}
+function apexFx(color) {                     // the weapon evolves: three shockwaves, a helix, a starburst
+  const p = game.player; if (!p) return;
+  helixFx(p, color, '#ffffff', 16, 1.2);
+  for (let k = 0; k < 3; k++) shockFx(p.x, p.y, p.r, camHalfDiag() * (0.45 + 0.25 * k), k === 1 ? '#ffffff' : color, k * 0.13, 0.7);
+  spawnParticles(p.x, p.y, color, 1, { type: 'flare', size: 18, life: 0.5, speed: 1 });
+  spawnParticles(p.x, p.y, color, 40, { type: 'spark', speed: 480, life: 0.7, size: 2.2, drag: 2.6 });
+  spawnParticles(p.x, p.y, '#ffffff', 16, { type: 'goo', speed: 200, life: 0.8, size: 2.4, drag: 2 });
+  game.flash = Math.max(game.flash || 0, 0.25); game.flashColor = 'rgba(255,255,255,'; game.shake = Math.max(game.shake, 10);
+}
+function stageFx() {                         // a new evolutionary stage
+  const p = game.player; if (!p) return;
+  const col = charViz().glow;
+  helixFx(p, col, '#ffffff', 14, 1.1);
+  shockFx(p.x, p.y, p.r, p.r * 9, col, 0, 0.8); shockFx(p.x, p.y, p.r, p.r * 6, '#ffffff', 0.12, 0.6);
+  spawnParticles(p.x, p.y, col, 1, { type: 'flare', size: 14, life: 0.45, speed: 1 });
+  spawnParticles(p.x, p.y, col, 24, { type: 'mote', speed: 220, life: 0.9, size: 2.2, drag: 2 });
+}
+/* Stage changes are checked every tick; the first reading of a run is silent. */
+function checkEvolutionStage() {
+  if (!game.player) return;
+  const s = evoTier();
+  if (game.evoStage == null) { game.evoStage = s; return; }
+  if (s > game.evoStage) {
+    game.evoStage = s; stageFx(); sfx('stage');
+    toast('🧬 EVOLUTION · STAGE ' + (s + 1) + ' — ' + STAGE_NAMES[s].toUpperCase(), 2.6);
+  } else if (s < game.evoStage) game.evoStage = s;
+}
+
+/* ---- orbiting organelles (one per passive owned) -------------------------- */
+const _orgCache = {};
+function organelleSprite(id) {
+  if (_orgCache[id]) return _orgCache[id];
+  const def = PASSIVE_BY_ID[id]; if (!def) return null;
+  const col = def.color, P = { deep: fxAlpha(col, 0.35), mid: col, rim: '#ffffff', glow: fxAlpha(col, 0.7), lite: '#ffffff' };
+  const s = makeSprite(56, (g, h) => {
+    const r = h * 0.62;
+    if (id === 'atp') {                      // ATP synthase: a spinning rotor on a stalk
+      g.strokeStyle = col; g.lineWidth = r * 0.16; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(0, r * 0.2); g.lineTo(0, r * 1.05); g.stroke();
+      for (let k = 0; k < 8; k++) { g.save(); g.rotate(k / 8 * TAU); blobFill(g, ellipsePath(r * 0.22, r * 0.1, r * 0.55, 0), fxAlpha(col, 0.55), '#fff6d0', r * 0.05); g.restore(); }
+      specimenBody(g, circlePath(r * 0.32), P, r * 0.32, { halo: 0.8 });
+    } else if (id === 'mito') {              // mitochondrion: capsule with folded cristae
+      specimenBody(g, capsulePath(r * 0.95, r * 0.5), P, r * 0.5, { halo: 0.7 });
+      g.strokeStyle = 'rgba(255,230,240,0.85)'; g.lineWidth = r * 0.08; g.beginPath();
+      for (let k = 0; k <= 20; k++) { const x = -r * 0.7 + k * r * 0.07, y = (k % 2 ? 1 : -1) * r * 0.26; k ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+    } else if (id === 'ribo') {              // ribosome: large + small subunit reading an mRNA strand
+      g.strokeStyle = 'rgba(220,255,255,0.7)'; g.lineWidth = r * 0.07; g.beginPath(); g.moveTo(-r, r * 0.42); g.quadraticCurveTo(0, r * 0.25, r, r * 0.5); g.stroke();
+      specimenBody(g, circlePath(r * 0.55, 0, -r * 0.1), P, r * 0.55, { halo: 0.7 });
+      specimenBody(g, ellipsePath(r * 0.42, r * 0.26, r * 0.05, r * 0.42), P, r * 0.3, { halo: 0.4 });
+    } else if (id === 'golgi') {             // Golgi: stacked cisternae budding vesicles
+      for (let k = 0; k < 4; k++) { const y = -r * 0.45 + k * r * 0.3, w = r * (0.95 - Math.abs(k - 1.5) * 0.12);
+        g.save(); g.translate(0, y); specimenBody(g, g2 => { g2.beginPath(); g2.ellipse(0, 0, w, r * 0.11, 0, 0, TAU); }, P, r * 0.12, { halo: 0.5, edge: 0.18 }); g.restore(); }
+      for (const [x, y] of [[r * 0.95, -r * 0.5], [-r * 0.98, 0.1 * r], [r * 0.9, r * 0.45]]) glowDot(g, x, y, r * 0.16, col, 0.9);
+    } else if (id === 'cyto') {              // cytoskeleton: a microtubule aster
+      g.lineCap = 'round';
+      for (let k = 0; k < 6; k++) { const a = k / 6 * TAU; g.strokeStyle = '#d6efff'; g.lineWidth = r * 0.09;
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); g.stroke(); glowDot(g, Math.cos(a) * r, Math.sin(a) * r, r * 0.14, '#bfe6ff', 0.9); }
+      specimenBody(g, circlePath(r * 0.26), { deep: 'rgba(60,90,110,0.6)', mid: '#bfe6ff', rim: '#ffffff', glow: 'rgba(170,220,255,0.7)' }, r * 0.26, { halo: 0.8 });
+    } else {                                 // phytoplankton membrane: a lens-shaped plastid with grana stacks
+      specimenBody(g, ellipsePath(r * 0.95, r * 0.55), P, r * 0.55, { halo: 0.7 });
+      for (const x of [-0.45, 0, 0.45]) for (let k = 0; k < 3; k++) blobFill(g, ellipsePath(r * 0.14, r * 0.05, x * r, (k - 1) * r * 0.12), fxAlpha(col, 0.9), '#ffffff', r * 0.02);
+    }
+  });
+  _orgCache[id] = s; return s;
+}
+function drawOrganelles(p, R, t) {
+  const pas = p.passives || {}, ids = Object.keys(pas).filter(k => pas[k] > 0 && PASSIVE_BY_ID[k]);
+  if (!ids.length) return;
+  const base = R * PLAYER_VIS * 1.7 + 12;
+  ids.forEach((id, i) => {
+    const lv = pas[id], spr = organelleSprite(id); if (!spr) return;
+    const a0 = t * 0.85 + i * TAU / ids.length, s = 11 + lv * 2.2, col = PASSIVE_BY_ID[id].color;
+    const at = a => [Math.cos(a) * (base + 3 * Math.sin(t * 1.3 + i)), Math.sin(a) * (base + 3 * Math.sin(t * 1.3 + i)) * 0.9];
+    if (lv >= 3) {                           // a short comet trail once it's well developed
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let g = 1; g <= 3; g++) { const [x, y] = at(a0 - g * 0.13), gs = s * (0.7 - g * 0.12); ctx.globalAlpha = FX.world(0.28 / g); ctx.drawImage(glowSprite(col), x - gs, y - gs, gs * 2, gs * 2); }
+      ctx.restore();
+    }
+    const [x, y] = at(a0);
+    if (lv >= 5) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = FX.world(0.35 + 0.15 * Math.sin(t * 4 + i)); ctx.drawImage(glowSprite(col), x - s, y - s, s * 2, s * 2); ctx.restore(); }
+    ctx.save(); ctx.translate(x, y); ctx.rotate(id === 'atp' ? t * 7 : a0 + Math.PI / 2); ctx.globalAlpha = 0.95;
+    ctx.drawImage(spr, -s / 2, -s / 2, s, s); ctx.restore();
+  });
+}
+/* The organism's evolution stage, worn as an aura that grows with it. */
+function drawEvolutionAura(R, t, glow) {
+  const st = game.evoStage || 0; if (st <= 0) return;
+  const gs = glowSprite(glow), rr = R * PLAYER_VIS * (2.3 + 0.35 * st);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = FX.world(0.06 + 0.03 * st) * (0.85 + 0.15 * Math.sin(t * 2));
+  ctx.drawImage(gs, -rr, -rr, rr * 2, rr * 2);
+  if (st >= 2) {
+    const n = 3 + st * 3, rad = R * PLAYER_VIS * (2.0 + 0.12 * st), s = 2.6 + st * 0.5;
+    ctx.globalAlpha = FX.world(0.4);
+    for (let i = 0; i < n; i++) { const a = t * (0.5 + 0.12 * st) + i * TAU / n; ctx.drawImage(gs, Math.cos(a) * rad - s, Math.sin(a) * rad - s, s * 2, s * 2); }
+  }
+  if (st >= 4) {
+    ctx.globalAlpha = FX.world(0.3 + 0.12 * Math.sin(t * 3)); ctx.strokeStyle = glow; ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 7]); ctx.lineDashOffset = -t * 30; ctx.beginPath(); ctx.arc(0, 0, R * PLAYER_VIS * 2.75, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+/* Vortex Cilia (apex): a spinning saw of cilia blades around the cell. */
+function drawVortexAura(p, t) {
+  const w = p.weapons.find(w => w.apexId === 'vortex'); if (!w || !w.auraR) return;
+  const R = w.auraR, n = 9, spin = t * 7;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  ctx.globalAlpha = FX.world(0.12); ctx.fillStyle = '#6dff8a'; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  for (let i = 0; i < n; i++) {
+    const a = spin + i * TAU / n;
+    ctx.globalAlpha = FX.world(0.75); ctx.strokeStyle = '#7dff9a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * 0.25, Math.sin(a) * R * 0.25);
+    ctx.quadraticCurveTo(Math.cos(a + 0.5) * R * 0.75, Math.sin(a + 0.5) * R * 0.75, Math.cos(a + 0.95) * R, Math.sin(a + 0.95) * R); ctx.stroke();
+    ctx.globalAlpha = FX.world(0.25); ctx.lineWidth = 9; ctx.stroke();
+    const tx = Math.cos(a + 0.95) * R, ty = Math.sin(a + 0.95) * R; ctx.globalAlpha = FX.world(0.8); ctx.drawImage(glowSprite('#9dffb0'), tx - 7, ty - 7, 14, 14);
+  }
+  ctx.globalAlpha = FX.world(0.5); ctx.strokeStyle = '#b6ffc4'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 10]); ctx.lineDashOffset = -t * 120;
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  ctx.restore();
+}
+
 function drawParticles() {
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  const arr = game.particles;
+  const arr = game.particles, cx = game.camera.x, cy = game.camera.y, hw = view.w / 2 + 60, hh = view.h / 2 + 60;
   for (let i = 0; i < arr.length; i++) {
-    const pt = arr[i]; const k = pt.life / pt.maxLife;
-    if (pt.ring) { ctx.globalAlpha = FX.world(k * 0.8); ctx.strokeStyle = pt.color; ctx.lineWidth = 2 + 3 * (1 - k); ctx.beginPath(); ctx.arc(pt.x, pt.y, lerp(pt.r0, pt.r1, 1 - k), 0, TAU); ctx.stroke(); }
-    else { ctx.globalAlpha = FX.world(k); ctx.fillStyle = pt.color; ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, TAU); ctx.fill(); }
+    const pt = arr[i], k = pt.life / pt.maxLife; if (k <= 0) continue;
+    if (!pt.ring && (pt.x < cx - hw || pt.x > cx + hw || pt.y < cy - hh || pt.y > cy + hh)) continue;
+    const ty = pt.type;
+    if (pt.ring) {
+      const r = lerp(pt.r0, pt.r1, easeOut(1 - k));
+      ctx.strokeStyle = pt.color; ctx.globalAlpha = FX.world(k * 0.22); ctx.lineWidth = 6 + 6 * k; ctx.beginPath(); ctx.arc(pt.x, pt.y, r, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = FX.world(k * 0.85); ctx.lineWidth = 1.2 + 2.5 * k; ctx.stroke();
+    } else if (ty === 'spark') {
+      const sp = Math.hypot(pt.dx, pt.dy) || 1, L = Math.min(24, 3 + sp * 0.05) * (0.4 + 0.6 * k);
+      ctx.globalAlpha = FX.world(k); ctx.strokeStyle = pt.color; ctx.lineWidth = Math.max(0.8, pt.size * (0.45 + 0.55 * k));
+      ctx.beginPath(); ctx.moveTo(pt.x - pt.dx / sp * L, pt.y - pt.dy / sp * L); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+    } else if (ty === 'bubble') {
+      ctx.globalAlpha = FX.world(k * 0.75); ctx.strokeStyle = pt.color; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(pt.x + Math.sin(pt.wob + pt.life * 9) * 2, pt.y, pt.size * (1.25 - 0.35 * k), 0, TAU); ctx.stroke();
+    } else if (ty === 'shard') {
+      ctx.globalAlpha = FX.world(k); ctx.strokeStyle = pt.color; ctx.lineWidth = Math.max(1, pt.size * 0.55);
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size * 1.6, pt.rot, pt.rot + 1.3); ctx.stroke();
+    } else if (ty === 'flare') {
+      const sz = pt.size * (1.6 - 0.6 * k) * 4; ctx.globalAlpha = FX.world(k * k);
+      ctx.drawImage(glowSprite(pt.color), pt.x - sz / 2, pt.y - sz / 2, sz, sz);
+    } else {                                   // mote · goo · helix
+      let sz = pt.size * 4.2, al = k;
+      if (ty === 'helix') { const d = 0.55 + 0.45 * Math.sin(pt.ph); sz *= d; al *= d; }
+      else if (ty === 'goo') sz *= 0.6 + 0.4 * k;
+      ctx.globalAlpha = FX.world(al); ctx.drawImage(glowSprite(pt.color), pt.x - sz / 2, pt.y - sz / 2, sz, sz);
+    }
   }
   ctx.restore();
 }
@@ -5531,6 +6233,9 @@ function chooseUpgrade(c) {
   else if (c.kind === 'lucky-boost') { const rw = grantChestBoost(); recomputeStats(); toast('🍀 ' + rw.rar.dot + ' ' + rw.stat.icon + ' ' + rw.stat.name + ' ' + rw.text, 2.8); }
   else if (c.kind === 'heal') { p.hp = Math.min(p.maxHp, p.hp + p.maxHp * (0.4 + 0.12 * bonus)); }
   else if (c.kind === 'coins') { game.coinsThisRun += 60 * (1 + bonus); }
+  // the splice moment: a DNA helix in the colour of what you chose, and its own sound
+  const pick = WEAPON_BY_ID[c.id] || PASSIVE_BY_ID[c.id];
+  evolveFx(c.kind, (pick && pick.color) || '#9fe0ff'); sfx('evolve', { kind: c.kind });
   if (game.mode === 'swarm') mitosisSplit();   // every mitosis divides the colony
   refreshTray();
   game.pendingLevelUps = Math.max(0, game.pendingLevelUps - 1);
@@ -5553,7 +6258,7 @@ function doReroll() {
 
 /* ---- Apex Mutation modal ---- */
 function openApex(apexDef) {
-  game.state = 'apex'; game.apexOffered[apexDef.base] = true; sfx('apex');
+  game.state = 'apex'; game.apexOffered[apexDef.base] = true; sfx('apexOffer');
   const wrap = $('apex-cards'); wrap.innerHTML = '';
   const card = document.createElement('div'); card.className = 'card apex';
   const baseDef = WEAPON_BY_ID[apexDef.base];
@@ -5570,6 +6275,7 @@ function chooseApex(apexDef) {
   if (w) { w.apex = true; w.apexId = apexDef.id; }
   refreshTray(); hideOverlay('apex-modal');
   bigBanner('⚛ EVOLVED: ' + apexDef.name, 3);
+  apexFx(apexDef.color); sfx('apexEvolve');
   markCodex('apex_' + apexDef.id);
   resumeFromChoice();
 }
@@ -5620,7 +6326,7 @@ function startRun(mode) {
   game.enemies = []; game.projectiles = []; game.pickups = []; game.hazards = [];
   game.particles = []; game.floaters = []; game.clones = []; game.effects = []; game.swarm = [];
   game.mutagen = { cur: 0, max: 100 }; game.mutagensApplied = {}; game.mutagenReady = false;
-  game.env = []; game.objective = null; game._finalized = false;
+  game.env = []; game.objective = null; game._finalized = false; game.evoStage = 0;
   game.pads = []; game.boosts = defaultBoosts(); game.boostLog = []; game.mutations = {};
   game.kills = 0; game.killsByType = {}; game.coinsThisRun = 0; game.xpOrbsAlive = 0;
   game.pendingLevelUps = 0; game.apexOffered = {}; game.boss = null; game.bossSpawned = false; game.victoryT = 0;
@@ -5715,14 +6421,14 @@ function pauseMusicHTML() {
   const onLabel = Music.on ? '🎵 Music: On' : '🔇 Music: Off';
   return `<div class="ps-section"><h3>Soundtrack — tap a track to play it · <span onclick="musicToggle()" style="cursor:pointer;color:#6dffb0">${onLabel}</span></h3>`
     + `<div class="ps-grid">${trackRowsHTML()}</div>`
-    + `<div class="ps-buffs" style="margin-top:8px">Now playing: <b>${Music.cur.name}</b> · ${Music.cur.bpm} bpm · ${Music.cur.feel} groove · cycle live anytime with the <b>N</b> key</div></div>`;
+    + `<div class="ps-buffs" style="margin-top:8px">Now playing: <b>${Music.cur.name}</b> · ${Music.cur.bpm} bpm · ${Music.cur.feel} groove · scored for <b>${STAGE_NAMES[Music.tier] || STAGE_NAMES[0]}</b> · cycle live anytime with the <b>N</b> key</div></div>`;
 }
 /* Title-screen jukebox modal. */
 function openMusicModal() { hideAllOverlays(); Sound.ensure(); buildMusicModal(); showOverlay('music-modal'); }
 function buildMusicModal() {
   const el = $('music-list'); if (!el) return;
   const onLabel = Music.on ? '🎵 Music: On' : '🔇 Music: Off';
-  el.innerHTML = `<div class="ps-buffs" style="margin-bottom:10px">Now playing: <b>${Music.cur.name}</b> · ${Music.cur.bpm} bpm · ${Music.cur.feel} groove · <span onclick="musicToggle()" style="cursor:pointer;color:#6dffb0">${onLabel}</span></div>`
+  el.innerHTML = `<div class="ps-buffs" style="margin-bottom:10px">Now playing: <b>${Music.cur.name}</b> · ${Music.cur.bpm} bpm · ${Music.cur.feel} groove · scored for <b>${STAGE_NAMES[Music.tier] || STAGE_NAMES[0]}</b> · <span onclick="musicToggle()" style="cursor:pointer;color:#6dffb0">${onLabel}</span></div>`
     + `<div class="ps-grid">${trackRowsHTML()}</div>`;
 }
 /* Re-render whichever picker is currently visible. */
@@ -5917,7 +6623,7 @@ function resumeSavedRun() {
   game.enemies = []; game.projectiles = []; game.pickups = []; game.hazards = [];
   game.particles = []; game.floaters = []; game.clones = []; game.effects = []; game.swarm = [];
   game.mutagen = { cur: 0, max: 100 }; game.mutagensApplied = {}; game.mutagenReady = false;
-  game.env = []; game.objective = null; game._finalized = false;
+  game.env = []; game.objective = null; game._finalized = false; game.evoStage = 0;
   // restore run-permanent boosts + mutations BEFORE recomputeStats folds them in
   game.pads = []; game.boosts = Object.assign(defaultBoosts(), snap.boosts || {});
   game.boostLog = (snap.boostLog || []).slice();
@@ -5933,7 +6639,7 @@ function resumeSavedRun() {
   const p = createPlayer(), ps = snap.player;
   p.x = ps.x; p.y = ps.y; p.angle = ps.angle || 0;
   p.baseMaxHp = ps.baseMaxHp; p.armor = ps.armor || 0; p.maxShield = ps.maxShield || 30;
-  p.level = ps.level; p.xp = ps.xp; p.xpNext = ps.xpNext || xpForLevel(p.level);
+  p.level = ps.level; p.xp = ps.xp; p.xpNext = ps.xpNext || xpForLevel(p.level); game.evoStage = null;
   p.weapons = (ps.weapons || []).map(w => ({ id: w.id, level: w.level, timer: 0, apex: !!w.apex, apexId: w.apexId || null, rarity: w.rarity || 0 }));
   p.passives = Object.assign({}, ps.passives || {});
   p.adaptations = Object.assign({}, ps.adaptations || {});
@@ -6230,7 +6936,7 @@ function buildDev() {
         <td class="dev-note">${t.bassWave || 'square'} / ${t.arpWave || 'triangle'} / ${t.leadWave || 'square'}</td>
         <td class="num">${t.lead.length}</td><td class="dev-note">${role}</td></tr>`;
     });
-    h += `</table><p class="dev-note" style="margin-top:8px">Each is a 64-step (4-bar) loop — bass + bubbly arp + drum groove + a pentatonic lead. A fresh track is auto-picked every run (never repeating the last); press <b>N</b> mid-run or use the pause menu's Music tab to switch. <b>Apex Bloom</b> hot-swaps in for boss fights and restores the prior track on victory.</p></div>`;
+    h += `</table><p class="dev-note" style="margin-top:8px">Each is a 64-step (4-bar) phrase that <b>evolves with the organism</b>: Protocell is pad, bass and bubbles; Motile Cell adds the FM arp and drums; Armed Specialist brings the lead and backbeat; Complex Organism adds counter-melody bells; Apex Lifeform plays everything with an octave-doubled lead. The whole mix also opens from a muffled lowpass to full brightness. Stage changes land on a bar line with a riser and crash, and every fourth phrase from stage 3 breaks down. Kicks duck the instruments, a crowded screen adds a hat pulse, low HP adds a heartbeat and closes the filter, and choice screens muffle the music. A fresh track is auto-picked every run (never repeating the last); press <b>N</b> mid-run or use the pause menu's Music tab to switch. <b>Apex Bloom</b> hot-swaps in for boss fights and restores the prior track on victory.</p></div>`;
   } else {
     h += `<div class="dev-sect"><h3>Core formulas</h3><table class="dev-table"><tr><th>System</th><th>Formula</th></tr>
       <tr><td>XP to next level</td><td class="num">round(10·N^1.6 + 25)</td></tr>
@@ -6368,6 +7074,7 @@ function stepGame(dt) {
   updateEffects(dt);
   updatePlayer(dt);
   if (game.state !== 'running') return;
+  checkEvolutionStage();
   if (game.mode === 'swarm') updateSwarm(dt);
   if (game.mode === 'swarm' && game.mutagenReady && game.state === 'running') openMutagenEvent();
   updateParticles(dt);
@@ -6387,6 +7094,7 @@ function frame(now) {
   if (dt > 0.05) dt = 0.05;                            // clamp big tab-switch gaps
   game.dt = dt;
   if (game.state === 'running') stepGame(dt);
+  Music.update(dt); Sound.frame();
   render(now);
   if (game.state !== 'menu' && game.player && now - lastHudTime >= 100) { lastHudTime = now; updateHUD(); updateObjectiveHUD(); updateStatsOverlay(); }
 }
@@ -7565,7 +8273,7 @@ function init() {
     fxs.addEventListener('input', () => { FX.set(fxs.value / 100); paintFx(); }); }
   paintFx();
   // Persist the run if the player tabs away or closes the page mid-fight.
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseOnLeave(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseOnLeave(); Sound.setHidden(document.hidden); });
   window.addEventListener('beforeunload', () => { saveRunSnapshot(); });
   setHud(false);
   backToMenu();
